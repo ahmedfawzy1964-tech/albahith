@@ -1180,9 +1180,27 @@ async function readBytes(file){
     }catch(e){}
   }
   var best=null;
-  if(file.arrayBuffer){ try{ best=await file.arrayBuffer(); }catch(e){ best=null; } }
+  // (١) قراءة على مراحل من الـstream — بتنجح مع ملفات درايف اللي arrayBuffer بيعجز عنها
+  if(file.stream && file.stream.call){
+    try{
+      var rd=file.stream().getReader(), chunks=[], total=0;
+      while(true){
+        var r=await rd.read();
+        if(r.done) break;
+        chunks.push(r.value); total+=r.value.length;
+      }
+      if(total>0){
+        var all=new Uint8Array(total), off=0;
+        for(var ci=0;ci<chunks.length;ci++){ all.set(chunks[ci],off); off+=chunks[ci].length; }
+        best=all.buffer;
+      }
+    }catch(e){ best=null; }
+  }
+  // (٢) arrayBuffer
+  if(!best || !best.byteLength){ if(file.arrayBuffer){ try{ best=await file.arrayBuffer(); }catch(e){ best=null; } } }
+  // (٣) FileReader
   if(!best || !best.byteLength){ try{ best=await readAsBufFR(file); }catch(e){} }
-  // لو القراءة طلعت أقل من حجم الملف، جرّب تاني بـFileReader وخد الأكبر
+  // لو القراءة أقل من حجم الملف، جرّب تاني وخد الأكبر
   if(best && file.size && best.byteLength < file.size){
     try{ var again=await readAsBufFR(file); if(again && again.byteLength>best.byteLength) best=again; }catch(e){}
   }
@@ -1193,12 +1211,21 @@ function hexHead(bytes,n){
   var a=[]; for(var i=0;i<Math.min(n||4,bytes.length);i++) a.push(('0'+bytes[i].toString(16)).slice(-2));
   return a.join(' ');
 }
+function hexTail(bytes,n){
+  var a=[]; for(var i=Math.max(0,bytes.length-(n||5));i<bytes.length;i++) a.push(('0'+bytes[i].toString(16)).slice(-2));
+  return a.join(' ');
+}
+function tailText(bytes,n){
+  var s=''; for(var i=Math.max(0,bytes.length-(n||8));i<bytes.length;i++){ var c=bytes[i]; s+= (c>=32&&c<127)?String.fromCharCode(c):'.'; }
+  return s;
+}
 function fileDiagLine(file,buf){
   var u=new Uint8Array(buf||new ArrayBuffer(0));
   var sz=u.length, real=(file&&file.size)?file.size:0;
   var part=(real && sz<real)?(' — ناقص! اتقرا '+arNum(sz)+' من '+arNum(real)):'';
   var okPdf=(u[0]===0x25&&u[1]===0x50&&u[2]===0x44&&u[3]===0x46);
-  return 'أول بايتات: '+hexHead(u,4)+' ('+(okPdf?'%PDF':'مش PDF')+') · '+arNum(sz)+' بايت'+
+  var end=tailText(u,8), okEnd=/%%EOF/.test(end);
+  return 'أول بايتات: '+hexHead(u,4)+' ('+(okPdf?'%PDF':'مش PDF')+') · آخر بايتات: '+hexTail(u,5)+' ("'+esc(end)+'" '+(okEnd?'فيه %%EOF':'مفيش %%EOF')+') · '+arNum(sz)+' بايت'+
     (real?(' من '+arNum(real)):'')+' · النوع: '+esc((file&&file.type)||'غير معروف')+part;
 }
 async function readTextSmart(file){
