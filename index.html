@@ -1339,7 +1339,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='2.8';
+var APP_VER='2.9';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -1411,6 +1411,26 @@ function webOcrCancel(){
   try{ if(WEBWORKER) WEBWORKER.terminate(); }catch(e){}
   WEBWORKER=null;
 }
+function cleanOcr(t){
+  var lines=String(t||'').split(/\r?\n/), out=[];
+  lines.forEach(function(l){
+    var x=l.replace(/[\u200f\u200e]/g,' ').replace(/\s+/g,' ').trim();
+    if(!x) return;
+    var ar=(x.match(/[\u0621-\u064A]/g)||[]).length;
+    var dg=(x.match(/[0-9\u0660-\u0669]/g)||[]).length;
+    if(ar<2 && dg<2) return;
+    out.push(x);
+  });
+  return out.join('\n');
+}
+async function pdfPageCount(file){
+  try{
+    await ensurePdfLib();
+    var buf=await readBytes(file);
+    var d=await window.pdfjsLib.getDocument({data:new Uint8Array(buf)}).promise;
+    return d.numPages;
+  }catch(e){ return -1; }
+}
 async function ocrWebPdf(file,onProg){
   var T=await loadTjs();
   var base=tjsBase();
@@ -1444,7 +1464,7 @@ async function ocrWebPdf(file,onProg){
   }
   try{ await WEBWORKER.terminate(); }catch(e){}
   WEBWORKER=null;
-  return {ok:true,pages:total,text:all.join('\n\n')};
+  return {ok:true,pages:total,text:cleanOcr(all.join('\n\n'))};
 }
 
 /* ---------------- AI (Gemini, user key) ---------------- */
@@ -1893,7 +1913,7 @@ function viewAI(host,tool){
         if(dd){
           dd.innerHTML=head+
             '<div class="small" style="margin-top:6px">'+(isApp()?ocrDiagLine():'المحرك: Tesseract.js في المتصفح · ملف اللغة: tjs/ara.traineddata')+'</div>'+
-            '<div class="small" style="margin-top:6px">'+(pages>0?('عدد الصفحات: '+arNum(pages)+' · المتوقع حوالي '+arNum(est)+' دقيقة.'):'عدد الصفحات مش معروف.')+
+            '<div class="small" id="ocrpages" style="margin-top:6px">'+(pages>0?('عدد الصفحات: '+arNum(pages)+' · المتوقع حوالي '+arNum(est)+' دقيقة.'):'عدد الصفحات مش معروف.')+
             ' OCR بيشتغل على الجهاز من غير نت، صفحة صفحة، وتقدر توقفه في أي وقت.</div>'+
             '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="mini p" id="ocrgo">ابدأ الـOCR (عربي)</button>'+
             '<button class="mini" id="ocrcancel" style="display:none">وقّف</button></div>'+
@@ -1906,6 +1926,10 @@ function viewAI(host,tool){
             if(fill) fill.style.width=pct+'%';
             if(stat) stat.textContent='صفحة '+arNum(i)+' من '+arNum(n)+' ('+arNum(pct)+'٪)'+(extra?(' · '+arNum(extra)+' حرف'):'');
           };
+          if(!isApp()) pdfPageCount(f).then(function(n){
+            var el=document.getElementById('ocrpages');
+            if(el && n>0) el.textContent='عدد الصفحات: '+arNum(n)+' · المتوقع حوالي '+arNum(Math.max(1,Math.round(n*2/60)))+' دقيقة.';
+          });
           if(cbtn) cbtn.addEventListener('click',function(){ if(isApp()){ocrCancel();}else{webOcrCancel();} if(stat) stat.textContent='بيوقف…'; cbtn.disabled=true; });
           if(btn) btn.addEventListener('click',async function(){
             btn.disabled=true; btn.textContent='بيقرا…';
@@ -1913,7 +1937,7 @@ function viewAI(host,tool){
             if(wrap) wrap.style.display='';
             try{
               var r2=isApp()? await ocrPdf() : await ocrWebPdf(f,function(i,n,ch){ window.__ocrUI&&window.__ocrUI(i,n,ch); });
-              var txt2=String(r2.text||'');
+              var txt2=cleanOcr(String(r2.text||''));
               if(!txt2.trim()) throw new Error('OCR مطلعش نص — جرّب صورة أوضح');
               var ta2=$('#tin'); ta2.value=(ta2.value?ta2.value+'\n\n':'')+txt2;
               var w2=txt2.split(/\s+/).filter(Boolean).length;
