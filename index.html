@@ -1358,7 +1358,19 @@ async function pdfText(file){
   // (٢) pdf.js
   try{
     var preDoc=null;
-    try{ preDoc=await openPdfDoc(file); }catch(e0){ reasons.push('فتح الـPDF: '+((e0&&e0.message)||e0)); }
+    var opened=null;
+    try{ opened=await openPdfAny(file); }catch(e0){ reasons.push('فتح الـPDF: '+((e0&&e0.message)||e0)); }
+    if(opened && opened.kind==='pdfium'){
+      try{
+        var pd=opened.doc, o2=[], n2=Math.min(pd.getPageCount(),80);
+        for(var i2=0;i2<n2;i2++){ var pg2=pd.getPage(i2); try{ o2.push(String(pg2.getText()||'').trim()); }finally{ try{pg2.close();}catch(e){} } }
+        try{ pd.destroy(); }catch(e){}
+        var t2=fixPdfText(o2.join('\n\n'));
+        if(t2.replace(/\s+/g,'').length) return {text:t2, pages:n2, engine:'pdfium'};
+        reasons.push('PDFium: مفيش نص (سكانر)');
+      }catch(e5){ reasons.push('PDFium نص: '+((e5&&e5.message)||e5)); }
+    }
+    preDoc=(opened && opened.kind==='pdfjs')?opened.doc:null;
     var buf=await readBytes(file);
     var bytes=new Uint8Array(buf);
     var hex4=function(u){ var a=[]; for(var k=0;k<Math.min(4,u.length);k++) a.push(('0'+u[k].toString(16)).slice(-2)); return a.join(' '); };
@@ -1394,7 +1406,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.3';
+var APP_VER='3.4';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -1537,7 +1549,7 @@ function cleanOcr(t){
   return out.join('\n');
 }
 async function pdfPageCount(file){
-  try{ var d=await openPdfDoc(file); return d.numPages; }catch(e){ return -1; }
+  try{ var r=await openPdfAny(file); return (r.kind==='pdfjs')?r.doc.numPages:r.doc.getPageCount(); }catch(e){ return -1; }
 }
 var APK_URL=new URL('Bahith-AlZaki-latest.apk',location.href).href;
 var PDF_NEEDS_APP=false;
@@ -1556,44 +1568,72 @@ async function repairPdfBytes(data){
   var doc=await L.PDFDocument.load(data,{ignoreEncryption:true,throwOnInvalidObject:false,updateMetadata:false});
   return await doc.save({useObjectStreams:false});
 }
-async function openPdfDoc(file,password){
+function pdfEndsOk(u){ return /%%EOF/.test(tailText(u,24)); }
+function withEof(u){
+  var t="\n%%EOF\n";
+  var v=new Uint8Array(u.length+t.length);
+  v.set(u,0);
+  for(var i=0;i<t.length;i++) v[u.length+i]=t.charCodeAt(i);
+  return v;
+}
+/* يفتح الـPDF في المتصفح بأربع مراحل: pdf.js → إصلاح pdf-lib → ذيل %%EOF → PDFium */
+async function openPdfAny(file,password){
   await ensurePdfLib();
   var buf=await readBytes(file);
-  var data=new Uint8Array(buf);
-  var firstErr=null;
-  try{
-    var opt={data:data,stopAtErrors:false,disableAutoFetch:true,isEvalSupported:false};
+  var base=new Uint8Array(buf);
+  var truncated=!pdfEndsOk(base);
+  var cands=[{bytes:base,tag:'الأصل'}];
+  if(truncated) cands.push({bytes:withEof(base),tag:'بعد لصق %%EOF'});
+  var lastErr=null, tried=[];
+  var tryPdfJs=async function(bytes){
+    var opt={data:bytes,stopAtErrors:false,disableAutoFetch:true,isEvalSupported:false};
     if(password) opt.password=password;
-    return await window.pdfjsLib.getDocument(opt).promise;
-  }catch(e1){ firstErr=e1; }
-  if(firstErr && (firstErr.name==='PasswordException' || /password/i.test(String(firstErr.message||'')))){
+    var d=await window.pdfjsLib.getDocument(opt).promise;
+    if(d && d.numPages>0) return d;
+    return null;
+  };
+  for(var i=0;i<cands.length;i++){
+    try{ var d1=await tryPdfJs(cands[i].bytes); if(d1) return {kind:'pdfjs',doc:d1,bytes:cands[i].bytes,truncated:truncated,tag:cands[i].tag}; }
+    catch(e){ lastErr=e; tried.push('pdf.js/'+cands[i].tag); }
+  }
+  if(lastErr && (lastErr.name==='PasswordException' || /password/i.test(String(lastErr.message||'')))){
     if(!password){
       var pw=prompt('الملف محمي بكلمة سر. اكتبها لفتحه:');
-      if(pw) return await openPdfDoc(file,pw);
+      if(pw) return await openPdfAny(file,pw);
     }
     throw new Error('الملف محمي بكلمة سر ومفتوحش');
   }
-  try{
-    var fixed=await repairPdfBytes(data);
-    var d2=await window.pdfjsLib.getDocument({data:fixed,stopAtErrors:false,disableAutoFetch:true}).promise;
-    if(d2 && d2.numPages>0) return d2;
-  }catch(e2){}
+  for(var i2=0;i2<cands.length;i2++){
+    try{
+      var fixed=await repairPdfBytes(cands[i2].bytes);
+      var d2=await tryPdfJs(fixed);
+      if(d2) return {kind:'pdfjs',doc:d2,bytes:fixed,truncated:truncated,tag:'pdf-lib/'+cands[i2].tag};
+    }catch(e2){ lastErr=e2; tried.push('pdf-lib/'+cands[i2].tag); }
+  }
+  for(var i3=0;i3<cands.length;i3++){
+    try{
+      var lib=await loadPdfium();
+      var pd=await lib.loadDocument(cands[i3].bytes, password||undefined);
+      if(pd && pd.getPageCount()>0) return {kind:'pdfium',doc:pd,bytes:cands[i3].bytes,truncated:truncated,tag:'pdfium/'+cands[i3].tag};
+    }catch(e3){ lastErr=e3; tried.push('pdfium/'+cands[i3].tag); }
+  }
   PDF_NEEDS_APP=true;
-  throw new Error('بنية الملف مكسورة ومقدرتش أصلّحها في المتصفح ('+((firstErr&&firstErr.message)||firstErr)+') — '+fileDiagLine(file,buf));
+  var why=truncated?'الملف ناقص من آخره (مفيش %%EOF)':'الملف مكسور';
+  throw new Error(why+' ومقدرتش أصلّحه في المتصفح — '+fileDiagLine(file,buf)+' · المحاولات: '+tried.join('، ')+' · آخر خطأ: '+((lastErr&&lastErr.message)||lastErr));
+}
+async function openPdfDoc(file,password){
+  var r=await openPdfAny(file,password);
+  if(r.kind!=='pdfjs') throw new Error('الملف محتاج محرك PDFium — '+(r.truncated?'ناقص من آخره':'بنية مكسورة'));
+  return r.doc;
 }
 async function ocrWebPdf(file,onProg){
   var T=await loadTjs();
   var base=tjsBase();
   var doc=null, pdoc=null, total=0, renderer='pdfjs';
-  try{
-    doc=await openPdfDoc(file);
-    total=doc.numPages;
-  }catch(e){
-    renderer='pdfium';
-    pdoc=await pdfiumOpen(file);
-    total=pdoc.getPageCount();
-    if(!total) throw new Error('PDFium فتح الملف بس عدد الصفحات صفر');
-  }
+  var opened=await openPdfAny(file);
+  if(opened.kind==='pdfjs'){ doc=opened.doc; total=doc.numPages; renderer='pdfjs'; }
+  else { pdoc=opened.doc; total=pdoc.getPageCount(); renderer='pdfium'; }
+  if(!total) throw new Error('المحرك فتح الملف بس عدد الصفحات صفر');
   WEBOCR_CANCEL=false;
   WEBWORKER=await T.createWorker('ara',1,{
     workerPath: base+'worker.min.js',
