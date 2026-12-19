@@ -1338,6 +1338,33 @@ async function pdfText(file){
   throw new Error('مقدرتش أستخرج نص الـPDF — '+(reasons.join(' | ')||'سبب غير معروف'));
 }
 
+/* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
+function ocrReady(){
+  var b=androidBridge();
+  return !!(b && b.startOcr && androidUri());
+}
+function ocrPdf(){
+  return new Promise(function(res,rej){
+    var b=androidBridge();
+    if(!b||!b.startOcr) return rej(new Error('OCR مش متاح في النسخة دي'));
+    var finished=false;
+    window.__ocrProgress=function(i,n,extra){
+      var d=document.getElementById('fdiag');
+      if(d) d.textContent='OCR: صفحة '+arNum(i)+' من '+arNum(n)+(extra?(' · '+extra+' حرف'):'')+'…';
+    };
+    window.__ocrDone=function(b64s){
+      if(finished) return; finished=true;
+      try{
+        var bin=atob(String(b64s||'')), u=new Uint8Array(bin.length);
+        for(var i=0;i<bin.length;i++) u[i]=bin.charCodeAt(i);
+        var j=JSON.parse(new TextDecoder('utf-8').decode(u));
+        if(j && j.ok) res(j); else rej(new Error((j&&j.error)||'فشل OCR'));
+      }catch(e){ rej(e); }
+    };
+    try{ b.startOcr(androidUri(),'ara+eng'); }catch(e){ rej(e); }
+  });
+}
+
 /* ---------------- AI (Gemini, user key) ---------------- */
 const AISYS=[
  'أنت مساعد بحثي أكاديمي عربي دقيق، بتكتب بالعربية الفصحى وبأسلوب أكاديمي واضح.',
@@ -1775,6 +1802,34 @@ function viewAI(host,tool){
     }catch(e){
       if(info) info.textContent='';
       var msg=(e&&e.message)?e.message:String(e);
+      var isPdfFile=/\\.pdf$/i.test(nm)||/pdf/i.test(f.type);
+      if(isPdfFile && ocrReady()){
+        fdiag(tag+' · '+msg);
+        var dd=$('#fdiag');
+        if(dd){
+          dd.innerHTML=esc(tag+' · الملف سكانر (مفيش نص) — ')+'<div style="margin-top:6px"><button class="mini p" id="ocrgo">اقراه بالـOCR (عربي + إنجليزي)</button></div><div class="small" id="ocrnote" style="margin-top:6px">OCR بيشتغل على الجهاز من غير نت، صفحة صفحة، وممكن ياخد دقيقة أو أكتر حسب عدد الصفحات.</div>';
+          var btn=$('#ocrgo');
+          if(btn) btn.addEventListener('click',async function(){
+            btn.disabled=true; btn.textContent='بيقرا…';
+            try{
+              var r2=await ocrPdf();
+              var txt2=String(r2.text||'');
+              if(!txt2.trim()) throw new Error('OCR مطلعش نص — جرّب صورة أوضح');
+              var ta2=$('#tin'); ta2.value=(ta2.value?ta2.value+'\n\n':'')+txt2;
+              var w2=txt2.split(/\s+/).filter(Boolean).length;
+              fdiag(tag+' · OCR ('+arNum(r2.pages||0)+' صفحة · '+arNum(txt2.replace(/\s+/g,'').length)+' حرف · '+arNum(w2)+' كلمة)');
+              if(info) info.textContent=nm+' · OCR · '+arNum(w2)+' كلمة';
+              toast('اتقرأ بالـOCR — '+arNum(w2)+' كلمة. راجع النص قبل ما تستخدمه.',5200);
+            }catch(e2){
+              fdiag(tag+' · OCR فشل: '+((e2&&e2.message)||e2));
+              toast('OCR فشل: '+((e2&&e2.message)||e2),5200);
+              btn.disabled=false; btn.textContent='جرّب OCR تاني';
+            }
+          });
+        }
+        toast('الملف سكانر — اضغط «اقراه بالـOCR»',5200);
+        ev.target.value=''; return;
+      }
       fdiag(tag+' · فشل: '+msg);
       toast('فشل قراءة '+nm+': '+msg,5200);
     }
