@@ -2079,9 +2079,9 @@ function viewAI(host,tool){
         if(dd){
           dd.innerHTML=head+
             '<div class="small" style="margin-top:6px">'+(isApp()?ocrDiagLine():'المحرك: Tesseract.js في المتصفح · ملف اللغة: tjs/ara.traineddata')+'</div>'+
-            '<div class="small" id="ocrpages" style="margin-top:6px">'+pagesLine(probe,pages,est)+
-            '<div class="small" id="ocrdiag" style="margin-top:4px;opacity:.8"></div>'+
-            ' OCR بيشتغل على الجهاز من غير نت، صفحة صفحة، وتقدر توقفه في أي وقت.</div>'+
+            '<div class="small" id="ocrpages" style="margin-top:6px">'+pagesLine(probe,pages,est)+'</div>'+
+            '<div class="small" id="ocrdiag" style="margin-top:4px;opacity:.85"></div>'+
+            '<div class="small" style="margin-top:4px">OCR بيشتغل على الجهاز من غير نت، صفحة صفحة، وتقدر توقفه في أي وقت.</div>'+
             '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="mini p" id="ocrgo">ابدأ الـOCR (عربي)</button>'+
             '<button class="mini" id="ocrcancel" style="display:none">وقّف</button></div>'+
             '<div id="ocrwrap" style="display:none;margin-top:8px"><div style="height:8px;background:var(--ringtrack,#eee);border-radius:99px;overflow:hidden"><div id="ocrfill" style="height:100%;width:0%;background:#7C3AED;transition:width .3s"></div></div>'+
