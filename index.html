@@ -1179,8 +1179,27 @@ async function readBytes(file){
       if(s && s.indexOf('ERR:')!==0){ var u=b64ToBytes(s); if(u.length) return u.buffer; }
     }catch(e){}
   }
-  if(file.arrayBuffer){ try{ return await file.arrayBuffer(); }catch(e){} }
-  return await readAsBufFR(file);
+  var best=null;
+  if(file.arrayBuffer){ try{ best=await file.arrayBuffer(); }catch(e){ best=null; } }
+  if(!best || !best.byteLength){ try{ best=await readAsBufFR(file); }catch(e){} }
+  // لو القراءة طلعت أقل من حجم الملف، جرّب تاني بـFileReader وخد الأكبر
+  if(best && file.size && best.byteLength < file.size){
+    try{ var again=await readAsBufFR(file); if(again && again.byteLength>best.byteLength) best=again; }catch(e){}
+  }
+  if(!best) throw new Error('مقدرتش أقرا الملف من المتصفح');
+  return best;
+}
+function hexHead(bytes,n){
+  var a=[]; for(var i=0;i<Math.min(n||4,bytes.length);i++) a.push(('0'+bytes[i].toString(16)).slice(-2));
+  return a.join(' ');
+}
+function fileDiagLine(file,buf){
+  var u=new Uint8Array(buf||new ArrayBuffer(0));
+  var sz=u.length, real=(file&&file.size)?file.size:0;
+  var part=(real && sz<real)?(' — ناقص! اتقرا '+arNum(sz)+' من '+arNum(real)):'';
+  var okPdf=(u[0]===0x25&&u[1]===0x50&&u[2]===0x44&&u[3]===0x46);
+  return 'أول بايتات: '+hexHead(u,4)+' ('+(okPdf?'%PDF':'مش PDF')+') · '+arNum(sz)+' بايت'+
+    (real?(' من '+arNum(real)):'')+' · النوع: '+esc((file&&file.type)||'غير معروف')+part;
 }
 async function readTextSmart(file){
   var buf=null;
@@ -1348,7 +1367,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.2';
+var APP_VER='3.3';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -1417,7 +1436,15 @@ async function loadPdfium(){
 async function pdfiumOpen(file,password){
   var lib=await loadPdfium();
   var buf=await readBytes(file);
-  return await lib.loadDocument(new Uint8Array(buf), password||undefined);
+  var u=new Uint8Array(buf);
+  if(!(u[0]===0x25&&u[1]===0x50&&u[2]===0x44&&u[3]===0x46)){
+    throw new Error('الملف مش PDF سليم في المتصفح — '+fileDiagLine(file,buf));
+  }
+  try{
+    return await lib.loadDocument(u, password||undefined);
+  }catch(e){
+    throw new Error('PDFium: '+((e&&e.message)||e)+' — '+fileDiagLine(file,buf));
+  }
 }
 async function pdfiumText(file){
   var doc=await pdfiumOpen(file);
@@ -1525,7 +1552,7 @@ async function openPdfDoc(file,password){
     if(d2 && d2.numPages>0) return d2;
   }catch(e2){}
   PDF_NEEDS_APP=true;
-  throw new Error('بنية الملف مكسورة ومقدرتش أصلّحها في المتصفح ('+((firstErr&&firstErr.message)||firstErr)+') — الملف ده بيتقرا في التطبيق بس');
+  throw new Error('بنية الملف مكسورة ومقدرتش أصلّحها في المتصفح ('+((firstErr&&firstErr.message)||firstErr)+') — '+fileDiagLine(file,buf));
 }
 async function ocrWebPdf(file,onProg){
   var T=await loadTjs();
@@ -2026,6 +2053,7 @@ function viewAI(host,tool){
           dd.innerHTML=head+
             '<div class="small" style="margin-top:6px">'+(isApp()?ocrDiagLine():'المحرك: Tesseract.js في المتصفح · ملف اللغة: tjs/ara.traineddata')+'</div>'+
             '<div class="small" id="ocrpages" style="margin-top:6px">'+pagesLine(probe,pages,est)+
+            '<div class="small" id="ocrdiag" style="margin-top:4px;opacity:.8"></div>'+
             ' OCR بيشتغل على الجهاز من غير نت، صفحة صفحة، وتقدر توقفه في أي وقت.</div>'+
             '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="mini p" id="ocrgo">ابدأ الـOCR (عربي)</button>'+
             '<button class="mini" id="ocrcancel" style="display:none">وقّف</button></div>'+
@@ -2038,10 +2066,16 @@ function viewAI(host,tool){
             if(fill) fill.style.width=pct+'%';
             if(stat) stat.textContent='صفحة '+arNum(i)+' من '+arNum(n)+' ('+arNum(pct)+'٪)'+(extra?(' · '+arNum(extra)+' حرف'):'');
           };
-          if(!isApp()) pdfPageCount(f).then(function(n){
-            var el=document.getElementById('ocrpages');
-            if(el && n>0) el.textContent='عدد الصفحات: '+arNum(n)+' · المتوقع حوالي '+arNum(Math.max(1,Math.round(n*2/60)))+' دقيقة.';
-          });
+          if(!isApp()){
+            var dg=null;
+            try{ var db=await readBytes(f); dg=fileDiagLine(f,db); }catch(e){ dg='مقدرتش أقرا الملف'; }
+            pdfPageCount(f).then(function(n){
+              var el=document.getElementById('ocrpages');
+              if(el && n>0) el.textContent='عدد الصفحات: '+arNum(n)+' · المتوقع حوالي '+arNum(Math.max(1,Math.round(n*2/60)))+' دقيقة.';
+            });
+            var dp=document.getElementById('ocrdiag');
+            if(dp) dp.textContent=dg||'';
+          }
           if(cbtn) cbtn.addEventListener('click',function(){ if(isApp()){ocrCancel();}else{webOcrCancel();} if(stat) stat.textContent='بيوقف…'; cbtn.disabled=true; });
           if(btn) btn.addEventListener('click',async function(){
             btn.disabled=true; btn.textContent='بيقرا…';
