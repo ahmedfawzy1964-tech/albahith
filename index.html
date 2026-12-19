@@ -604,6 +604,7 @@ html[data-theme="dark"] header.top{background:rgba(12,8,25,.93)}
       <a href="#/sources" data-r="sources">المصادر</a>
       <a href="#/library" data-r="library">مكتبتي</a>
       <a href="#/thesis" data-r="thesis">الرسالة العلمية</a>
+      <a href="#/works" data-r="works">شغلي</a>
     </nav>
     <div class="top-end">
       <a class="keychip" href="#/settings" id="keychip" title="إعدادات المفتاح"><span class="dot" id="keydot"></span> <span id="keystate">المفتاح مش مضاف</span></a>
@@ -687,7 +688,7 @@ function download(name,data,mime){
 
 /* ---------------- store ---------------- */
 const LSKEY='madad.v1';
-const DEFAULTS=()=>({settings:{theme:'light',key:'',model:'',cite:'APA'},thesis:null,lib:[],recent:[],refs:[]});
+const DEFAULTS=()=>({settings:{theme:'light',key:'',model:'',cite:'APA'},thesis:null,projects:[],lib:[],recent:[],refs:[]});
 let MEMSTORE=null, LSOK=true;
 function loadState(){
   try{
@@ -695,7 +696,7 @@ function loadState(){
     if(!raw) return DEFAULTS();
     const o=JSON.parse(raw);
     const d=DEFAULTS();
-    return {settings:Object.assign(d.settings,o.settings||{}),thesis:o.thesis||null,lib:o.lib||[],recent:o.recent||[],refs:o.refs||[]};
+    return {settings:Object.assign(d.settings,o.settings||{}),thesis:o.thesis||null,projects:o.projects||[],lib:o.lib||[],recent:o.recent||[],refs:o.refs||[]};
   }catch(e){ LSOK=false; return MEMSTORE||DEFAULTS(); }
 }
 let S=loadState();
@@ -710,6 +711,60 @@ function recent(type,title,sub,href){
 function libAdd(item){
   const it=Object.assign({id:uid(),ts:nowISO()},item);
   S.lib.unshift(it); save(); toast('اتضاف لمكتبتك'); return it;
+}
+
+/* ---------------- saved work (projects) ---------------- */
+function saveProject(obj){
+  var list=S.projects||(S.projects=[]);
+  if(obj.ref){
+    for(var i=0;i<list.length;i++){
+      if(list[i].ref===obj.ref && list[i].kind===obj.kind){
+        list[i]=Object.assign(list[i],obj,{updated:nowISO()});
+        save(); return list[i];
+      }
+    }
+  }
+  var it=Object.assign({id:uid(),created:nowISO(),updated:nowISO()},obj);
+  list.unshift(it); save(); return it;
+}
+function thesisSnapshot(quiet){
+  var th=S.thesis; if(!th) return null;
+  var st=thStats(th);
+  var snap=saveProject({kind:'thesis',ref:th.id,
+    title:th.meta.title||'رسالة بدون عنوان',
+    sub:[th.meta.college,th.meta.dept,th.meta.spec].filter(Boolean).join(' · '),
+    progress:arNum(st.done)+' من '+arNum(st.total)+' مبحث · '+arNum(st.words)+' كلمة',
+    thesis:JSON.parse(JSON.stringify(th))});
+  if(!quiet) toast('اتحفظت في شغلي المحفوظ');
+  return snap;
+}
+function startNewThesis(){
+  var th=S.thesis;
+  var has=(th && (th.built || thStats(th).words>0));
+  if(has && !confirm('هحفظ نسخة من الرسالة الحالية في «شغلي المحفوظ» وأبدأ رسالة جديدة. تمام؟')) return;
+  if(has) thesisSnapshot(true);
+  S.thesis=newThesis(); save();
+  if(location.hash==='#/thesis'){ render(); } else { location.hash='#/thesis'; }
+  toast('رسالة جديدة — املأ البيانات وابدأ');
+}
+function openProject(id){
+  var p=(S.projects||[]).filter(function(x){return x.id===id})[0]; if(!p) return;
+  if(p.kind==='thesis' && p.thesis){
+    S.thesis=JSON.parse(JSON.stringify(p.thesis)); save();
+    location.hash='#/thesis'; render(); return;
+  }
+  var host=$('#wview'); if(!host) return;
+  host.innerHTML='<div class="panel" style="margin-top:14px"><div class="reshead"><h3>'+esc(p.title||'مستند')+'</h3>'+
+    '<div class="mini no-print"><button class="mini" data-pa="copy">نسخ</button><button class="mini" data-pa="word">Word</button><button class="mini" data-pa="pdf">PDF</button></div></div>'+
+    '<div class="out">'+md(p.text||'')+'</div></div>';
+  host.onclick=function(ev){
+    var b=ev.target.closest('[data-pa]'); if(!b) return;
+    var a=b.getAttribute('data-pa');
+    if(a==='copy') copyText(p.text||'');
+    if(a==='word') exportWord(p.title||'مستند', md(p.text||''));
+    if(a==='pdf') printHTML(p.title||'مستند', md(p.text||''));
+  };
+  host.scrollIntoView({behavior:'smooth',block:'start'});
 }
 
 /* ---------------- theme ---------------- */
@@ -1375,6 +1430,7 @@ function resultPanel(host,o){
     '<button class="mini" data-a="word">Word</button>'+
     '<button class="mini" data-a="pdf">PDF</button>'+
     '<button class="mini" data-a="txt">نص</button>'+
+    '<button class="mini" data-a="save">حفظ</button>'+
     '<button class="mini" data-a="lib">مكتبتي</button></div></div>'+
     '<div class="out">'+o.html+'</div>';
   host.innerHTML=''; host.appendChild(wrap);
@@ -1387,6 +1443,7 @@ function resultPanel(host,o){
     if(a==='txt') download(base+'.txt',plain);
     if(a==='word') exportWord(base,(o.title?'<h1>'+esc(o.title)+'</h1>':'')+o.html);
     if(a==='pdf') printHTML(base,(o.title?'<h1>'+esc(o.title)+'</h1>':'')+o.html);
+    if(a==='save'){ saveProject({kind:'doc',title:o.title||'مستند',sub:'محفوظ من أداة',text:plain}); toast('اتحفظ في شغلي المحفوظ'); }
     if(a==='lib'){ libAdd({kind:'note',title:o.title||'ملاحظة',text:plain}); }
   });
   wrap.scrollIntoView({behavior:'smooth',block:'start'});
@@ -1861,6 +1918,11 @@ function viewThesis(host){
   '<p>'+esc([th.meta.college,th.meta.dept,th.meta.spec].filter(Boolean).join(' · '))+'</p>'+
   '<div class="tags"><span class="tag">'+ic('key')+' مفتاح Gemini</span><span class="tag ok">'+ic('check')+' '+arNum(st.done)+' من '+arNum(st.total)+' مبحث</span></div></div>'+
   '<div class="ha no-print"><button class="btn ghost" id="exw">'+ic('down')+' Word</button><button class="btn" id="exp">'+ic('down')+' PDF</button></div></div>'+
+  '<div class="actions no-print" style="margin:-6px 0 10px;flex-wrap:wrap">'+
+  '<button class="btn" id="saveproj">'+ic('check')+' حفظ في شغلي</button>'+
+  '<a class="btn ghost" href="#/works">'+ic('list')+' شغلي المحفوظ</a>'+
+  '<button class="btn ghost" id="newthesis">'+ic('spark')+' رسالة جديدة</button></div>'+
+  '<div class="hint no-print" style="margin-bottom:16px">'+ic('shield')+' شغلك بيتحفظ تلقائي على جهازك، وزرار «حفظ في شغلي» بيثبّت نسخة تقدر ترجع لها أو تبدأ رسالة تانية من غير ما تخسرها.</div>'+
   '<div class="meta-card"><div class="meta-top"><h3>بيانات الرسالة</h3><span class="edit" id="editmeta">'+ic('pen')+' تعديل</span></div>'+
   '<div class="meta-grid"><div class="mi"><span>الكلية</span><b>'+esc(th.meta.college||'-')+'</b></div><div class="mi"><span>القسم</span><b>'+esc(th.meta.dept||'-')+'</b></div>'+
   '<div class="mi"><span>التخصص</span><b>'+esc(th.meta.spec||'-')+'</b></div><div class="mi"><span>اللغة</span><b>'+esc(th.meta.lang)+'</b></div>'+
@@ -1981,6 +2043,8 @@ function wireThesis(host,th){
     if(t.id==='rebuild'){ if(confirm('إعادة اقتراح الهيكل هتمسح المباحث الحالية. متأكد؟')){ th.outline=[]; buildOutline(th); render(); } return; }
     if(t.id==='addchap'){ var name=prompt('اسم الفصل الجديد'); if(name){ th.outline.push({id:uid(),title:name,sections:[{id:uid(),title:'مبحث أول',text:'',status:'new'}]}); save(); render(); } return; }
     if(t.id==='addsec'){ var s2=prompt('اسم المبحث الجديد'); if(s2){ var last=th.outline[th.outline.length-1]; last.sections.push({id:uid(),title:s2,text:'',status:'new'}); save(); render(); } return; }
+    if(t.id==='saveproj'){ thesisSnapshot(); return; }
+    if(t.id==='newthesis'){ startNewThesis(); return; }
     if(t.id==='exw'){
       var bw=thesisBlocks(th);
       if(!bw.length) return toast('اكتب مبحث واحد الأول');
@@ -2126,6 +2190,37 @@ function viewLibrary(host){
 }
 
 /* ---------------- settings ---------------- */
+function viewWorks(host){
+  var list=(S.projects||[]);
+  var body=list.length ? list.map(function(p){
+    var isTh=p.kind==='thesis';
+    return '<div class="res-item"><h4>'+esc(p.title||'بدون عنوان')+'</h4>'+
+      '<div class="meta">'+(isTh?'رسالة علمية':'مستند محفوظ')+(p.progress?' · '+esc(p.progress):'')+(p.sub?' · '+esc(p.sub):'')+' · '+esc(dstr(p.updated||p.created))+'</div>'+
+      '<div class="acts"><button class="mini p" data-open="'+p.id+'">'+(isTh?'افتح وكمّل':'افتح')+'</button>'+
+      '<button class="mini" data-del="'+p.id+'">حذف</button></div></div>';
+  }).join('') : '<div class="empty">'+ic('list')+'<div>لسه مفيش حاجة محفوظة. ابدأ رسالة جديدة، أو احفظ شغلك من صفحة الرسالة العلمية أو من زرار «حفظ» في نتيجة أي أداة.</div></div>';
+  host.innerHTML=crumb([['الرئيسية','#/'],['شغلي المحفوظ','']])+
+    '<div class="phead"><div class="tile t-violet">'+ic('list')+'</div><div><h1>شغلي المحفوظ</h1>'+
+    '<p>كل رسالة أو مستند حفظته، بتاريخ آخر تعديل. افتح أي واحدة وكمّل من حيث وقفت.</p></div></div>'+
+    '<div class="actions no-print" style="margin-bottom:14px"><button class="btn" id="wnew">'+ic('spark')+' رسالة جديدة</button>'+
+    '<span class="small">'+arNum(list.length)+' عنصر محفوظ على جهازك</span></div>'+
+    '<div id="wlist">'+body+'</div><div id="wview"></div>';
+  $('#wnew').addEventListener('click',startNewThesis);
+  $('#wlist').addEventListener('click',function(ev){
+    var d=ev.target.closest('[data-del]');
+    if(d){
+      var id=d.getAttribute('data-del');
+      var p=(S.projects||[]).filter(function(x){return x.id===id})[0];
+      if(p && confirm('تمسح «'+(p.title||'بدون عنوان')+'» من شغلي المحفوظ؟')){
+        S.projects=(S.projects||[]).filter(function(x){return x.id!==id}); save(); render();
+      }
+      return;
+    }
+    var o=ev.target.closest('[data-open]');
+    if(o) openProject(o.getAttribute('data-open'));
+  });
+}
+
 function viewSettings(host){
   var m=S.settings;
   host.innerHTML=crumb([['الرئيسية','#/'],['الإعدادات','']])+
@@ -2257,6 +2352,7 @@ function route(){
     else if(name==='sources') viewSources(app,new URLSearchParams(q).get('q')||'');
     else if(name==='library') viewLibrary(app);
     else if(name==='thesis') viewThesis(app);
+    else if(name==='works') viewWorks(app);
     else if(name==='settings') viewSettings(app);
     else if(name==='help') viewHelp(app);
     else viewHome(app);
