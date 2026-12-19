@@ -2034,7 +2034,7 @@ function viewThesis(host){
     '<div class="fld"><label>العينة</label><input class="inp" id="m_sample" value="'+esc(th.meta.sample)+'" placeholder="٣٢٠ موظفاً في ٣ جهات"></div>'+
     '<div class="fld"><label>اللغة</label><select class="sel" id="m_lang"><option>عربي</option><option>إنجليزي</option></select></div>'+
     '<div class="fld"><label>نمط التوثيق</label><select class="sel" id="m_cite">'+STYLES.map(function(s){return '<option value="'+s+'"'+(s===(th.meta.cite||'APA')?' selected':'')+'>'+STYLE_LABEL[s]+'</option>'}).join('')+'</select></div></div>'+
-    '<div class="actions"><button class="btn" id="build">'+ic('spark')+' اقترح الهيكل وابدأ</button></div>'+
+    '<div class="actions"><button class="btn" id="build">'+ic('spark')+' '+(th.editing?'حفظ البيانات':'اقترح الهيكل وابدأ')+'</button></div>'+
     '<div class="hint">'+ic('shield')+' الهيكل مقترح حسب التخصص وتقدر تعدّل المباحث بعد كده. كل حاجة بتتحفظ على جهازك.</div></div>';
     $('#build').addEventListener('click',function(){
       th.meta.college=$('#m_college').value.trim(); th.meta.dept=$('#m_dept').value.trim();
@@ -2166,43 +2166,46 @@ function thesisBlocks(th){
 function wireThesis(host,th){
   if(host.__wired) return; host.__wired=1;
   var saveT;
+  // دايماً نشتغل على الرسالة الحالية (مش نسخة قديمة اتحفظت قبل كده)
+  var T=function(){ return S.thesis || th; };
   host.addEventListener('click',function(ev){
     var t=ev.target;
     var secEl=t.closest('.sec');
     if(t.closest('.sec-h')&&secEl){ secEl.classList.toggle('open'); return; }
     var st=t.closest('[data-st]');
-    if(st){ th.meta.cite=st.getAttribute('data-st'); S.settings.cite=th.meta.cite; save(); render(); return; }
+    if(st){ var th1=T(); th1.meta.cite=st.getAttribute('data-st'); S.settings.cite=th1.meta.cite; save(); render(); return; }
     var g=t.closest('[data-gen]');
-    if(g){ genOne(th,g.getAttribute('data-gen'),g); return; }
+    if(g){ genOne(T(),g.getAttribute('data-gen'),g); return; }
     var im=t.closest('[data-improve]');
-    if(im){ improve(th,im.getAttribute('data-improve'),im); return; }
+    if(im){ improve(T(),im.getAttribute('data-improve'),im); return; }
     var dl=t.closest('[data-del]');
-    if(dl){ var sid=dl.getAttribute('data-del'); var sec=findSec(th,sid); if(sec){ sec.text=''; sec.status='new'; save(); render(); } return; }
+    if(dl){ var sid=dl.getAttribute('data-del'); var sec=findSec(T(),sid); if(sec){ sec.text=''; sec.status='new'; save(); render(); } return; }
     var tt=t.closest('[data-tt]');
-    if(tt){ thesisAI(tt.getAttribute('data-tt'),th); return; }
+    if(tt){ thesisAI(tt.getAttribute('data-tt'),T()); return; }
     if(t.id==='gorefs'){ location.hash='#/tool/reflist'; return; }
-    if(t.id==='editmeta'){ th.editing=true; th.built=false; save(); render(); return; }
-    if(t.id==='rebuild'){ if(confirm('إعادة اقتراح الهيكل هتمسح المباحث الحالية. متأكد؟')){ th.outline=[]; buildOutline(th); render(); } return; }
-    if(t.id==='addchap'){ var name=prompt('اسم الفصل الجديد'); if(name){ th.outline.push({id:uid(),title:name,sections:[{id:uid(),title:'مبحث أول',text:'',status:'new'}]}); save(); render(); } return; }
-    if(t.id==='addsec'){ var s2=prompt('اسم المبحث الجديد'); if(s2){ var last=th.outline[th.outline.length-1]; last.sections.push({id:uid(),title:s2,text:'',status:'new'}); save(); render(); } return; }
+    if(t.id==='editmeta'){ var th2=T(); th2.editing=true; th2.built=false; save(); render(); return; }
+    if(t.id==='rebuild'){ if(confirm('إعادة اقتراح الهيكل هتمسح المباحث الحالية. متأكد؟')){ var th3=T(); th3.outline=[]; buildOutline(th3); render(); } return; }
+    if(t.id==='addchap'){ var name=prompt('اسم الفصل الجديد'); if(name){ var th4=T(); th4.outline.push({id:uid(),title:name,sections:[{id:uid(),title:'مبحث أول',text:'',status:'new'}]}); save(); render(); } return; }
+    if(t.id==='addsec'){ var s2=prompt('اسم المبحث الجديد'); if(s2){ var th5=T(); var last=th5.outline[th5.outline.length-1]; last.sections.push({id:uid(),title:s2,text:'',status:'new'}); save(); render(); } return; }
     if(t.id==='saveproj'){ thesisSnapshot(); return; }
     if(t.id==='newthesis'){ startNewThesis(); return; }
     if(t.id==='exw'){
-      var bw=thesisBlocks(th);
+      var th6=T(); var bw=thesisBlocks(th6);
       if(!bw.length) return toast('اكتب مبحث واحد الأول');
-      exportDocx((th.meta.title||'الرسالة العلمية').slice(0,60),bw);
+      exportDocx((th6.meta.title||'الرسالة العلمية').slice(0,60),bw);
       return;
     }
     if(t.id==='exp'){
-      var bp=thesisBlocks(th);
+      var th7=T(); var bp=thesisBlocks(th7);
       if(!bp.length) return toast('اكتب مبحث واحد الأول');
-      printBlocks(th.meta.title||'الرسالة العلمية',bp);
+      printBlocks(th7.meta.title||'الرسالة العلمية',bp);
       return;
     }
   });
   host.addEventListener('input',function(ev){
     var ta=ev.target.closest('[data-t]'); if(!ta) return;
-    var sec=findSec(th,ta.getAttribute('data-t')); if(!sec) return;
+    var cur=T();
+    var sec=findSec(cur,ta.getAttribute('data-t')); if(!sec) return;
     sec.text=ta.value;
     sec.status=ta.value.trim()?(sec.status==='done'?'done':'wip'):'new';
     var dot=ta.closest('.sec').querySelector('.dotst'); if(dot) dot.className='dotst '+sec.status;
