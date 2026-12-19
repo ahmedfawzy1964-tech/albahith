@@ -622,6 +622,8 @@ html[data-theme="dark"] header.top{background:rgba(12,8,25,.93)}
   <a href="#/thesis" data-r="thesis"><svg><use href="#i-pen"/></svg> الرسالة</a>
 </nav>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script></script>
+<script></script>
 <script>/* ==================================================================
    الباحث الذكي · منصة البحث العلمي العربية
    ملف واحد: بيعمل الموقع والنسخة الأوفلاين ونفسه جوه تطبيق الأندرويد
@@ -946,19 +948,70 @@ function absFromIndex(inv){
   Object.keys(inv).forEach(w=>{ (inv[w]||[]).forEach(i=>{arr[i]=w}) });
   return arr.filter(Boolean).join(' ');
 }
-async function srcCrossref(q,rows=10){
-  const u=`https://api.crossref.org/works?query.bibliographic=${encodeURIComponent(q)}&rows=${rows}&select=title,author,issued,container-title,DOI,abstract,type,publisher`;
-  const j=await getJSON(u);
-  return ((j.message&&j.message.items)||[]).map(it=>({
+function crossrefItem(it){
+  return {
     src:'Crossref',
     title:(it.title&&it.title[0])||'بدون عنوان',
-    authors:(it.author||[]).map(a=>[a.family,a.given].filter(Boolean).join(', ')).filter(Boolean).join('; '),
+    authors:(it.author||[]).map(function(a){ return [a.family,a.given].filter(Boolean).join(', '); }).filter(Boolean).join('; '),
     year:(it.issued&&it.issued['date-parts']&&it.issued['date-parts'][0]&&it.issued['date-parts'][0][0])||'',
-    venue:(it['container-title']&&it['container-title'][0])||it.publisher||'',
-    doi:it.DOI||'', url:it.DOI?('https://doi.org/'+it.DOI):'',
-    abstract:(it.abstract||'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim(),
+    venue:(it['container-title']&&it['container-title'][0])||'',
+    publisher:it.publisher||'',
+    volume:it.volume||'', issue:it.issue||'', pages:it.page||'',
+    doi:it.DOI||'',
+    url:it.DOI?('https://doi.org/'+it.DOI):(it.URL||''),
+    abstract:String(it.abstract||'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim(),
     type:it.type||'article'
-  }));
+  };
+}
+async function srcCrossref(q,rows=10){
+  const u=`https://api.crossref.org/works?query.bibliographic=${encodeURIComponent(q)}&rows=${rows}&select=title,author,issued,container-title,DOI,abstract,type,publisher,volume,issue,page,URL`;
+  const j=await getJSON(u);
+  return ((j.message&&j.message.items)||[]).map(crossrefItem);
+}
+/* بحث عن مرجع واحد من نصه (عنوان / مؤلف / DOI) */
+function openalexItem(j,doi){
+  return {
+    src:'OpenAlex',
+    title:j.title||j.display_name||'بدون عنوان',
+    authors:((j.authorships||[]).map(function(a){ return a.author&&a.author.display_name; }).filter(Boolean)).join('; '),
+    year:j.publication_year||'',
+    venue:(j.primary_location&&j.primary_location.source&&j.primary_location.source.display_name)||'',
+    publisher:'',
+    volume:'', issue:'', pages:'',
+    doi:(j.doi||doi||'').replace(/^https?:\/\/doi\.org\//,''),
+    url:j.doi||(doi?('https://doi.org/'+doi):''),
+    abstract:'', type:'article'
+  };
+}
+async function lookupRef(q){
+  var out=[], seen={}, raw=String(q||'').trim(), note='';
+  if(!raw) return {items:out,note:note};
+  var push=function(c){
+    if(!c||!c.title) return;
+    var key=c.doi?('doi:'+String(c.doi).toLowerCase()):('t:'+norm(c.title).slice(0,80));
+    if(seen[key]) return; seen[key]=1; out.push(c);
+  };
+  var m=raw.match(/10\.\d{4,9}\/[^\s"'<>]+/);
+  if(m){
+    var doi=m[0].replace(/[.,;]$/,'');
+    var miss=[];
+    try{
+      const j=await getJSON('https://api.crossref.org/works/'+encodeURIComponent(doi).replace(/%2F/g,'/'));
+      if(j&&j.message) push(crossrefItem(j.message));
+    }catch(e){ miss.push('Crossref'); }
+    if(!out.length){
+      try{
+        const j2=await getJSON('https://api.openalex.org/works/https://doi.org/'+encodeURIComponent(doi));
+        if(j2&&(j2.title||j2.display_name)) push(openalexItem(j2,doi));
+      }catch(e){ miss.push('OpenAlex'); }
+    }
+    if(out.length) return {items:out.slice(0,8),note:''};
+    note='مفيش بيانات للـDOI ده في Crossref ولا OpenAlex. اتأكد من الرقم، أو افتحه من doi.org، أو اكتب العنوان بدل الرقم.';
+    return {items:[],note:note};
+  }
+  try{ (await srcCrossref(raw,6)).forEach(push); }catch(e){}
+  try{ (await srcOpenalex(raw,4)).forEach(push); }catch(e){}
+  return {items:out.slice(0,8),note:note};
 }
 async function srcOpenalex(q,rows=10){
   const u=`https://api.openalex.org/works?search=${encodeURIComponent(q)}&per-page=${rows}`;
@@ -993,14 +1046,67 @@ async function srcDoaj(q,rows=10){
     };
   });
 }
+async function srcSemantic(q,rows=10){
+  const u=`https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(q)}&limit=${rows}&fields=title,authors,year,venue,externalIds,abstract,url`;
+  const j=await getJSON(u);
+  return ((j.data)||[]).map(it=>({
+    src:'Semantic Scholar',
+    title:it.title||'بدون عنوان',
+    authors:(it.authors||[]).map(a=>a.name).filter(Boolean).join('; '),
+    year:it.year||'',
+    venue:it.venue||'',
+    doi:(it.externalIds&&it.externalIds.DOI)||'',
+    url:((it.externalIds&&it.externalIds.DOI)?('https://doi.org/'+it.externalIds.DOI):(it.url||'')),
+    abstract:it.abstract||'',
+    type:'article'
+  }));
+}
+async function srcWiki(q,rows=8){
+  const u=`https://ar.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=${rows}&format=json&origin=*`;
+  const j=await getJSON(u);
+  return (((j.query||{}).search)||[]).map(it=>({
+    src:'ويكيبيديا (عربي)',
+    title:it.title,
+    authors:'', year:'',
+    venue:'ويكيبيديا، الموسوعة الحرة',
+    doi:'',
+    url:'https://ar.wikipedia.org/wiki/'+encodeURIComponent(String(it.title||'').replace(/ /g,'_')),
+    abstract:String(it.snippet||'').replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim(),
+    type:'web'
+  }));
+}
+/* كلمات البحث من نص المبحث أو عنوان الرسالة */
+var AR_STOP=' من في على إلى عن أن إن ما لا هذا هذه ذلك التي الذي مع أو ثم قد كان كانت يكون هو هي هم نحن أنا عند بين خلال بعد قبل حيث كما كل بعض غير سوى أي أيضا ولا وما فهو وهي التي الذي ';
+function refQueryFrom(text,extra){
+  var t=String(text||'').replace(/[«»"'\(\)\[\]\{\}؛،.,:;!?؟…\u060C]/g,' ').replace(/\s+/g,' ').trim();
+  var words=t.split(' ').filter(function(w){ return w.length>2 && !/^\d+$/.test(w) && AR_STOP.indexOf(' '+w+' ')<0; });
+  var uniq=[]; words.forEach(function(w){ if(uniq.indexOf(w)<0) uniq.push(w); });
+  var q=uniq.slice(0,14).join(' ');
+  var e=String(extra||'').trim();
+  if(e) q=(e+' '+q).trim();
+  return q.slice(0,220);
+}
 async function searchSources(q,which){
-  const want=which&&which.length?which:['crossref','openalex','doaj'];
-  const jobs=[];
-  if(want.includes('crossref')) jobs.push(srcCrossref(q).catch(()=>[]));
-  if(want.includes('openalex')) jobs.push(srcOpenalex(q).catch(()=>[]));
-  if(want.includes('doaj')) jobs.push(srcDoaj(q).catch(()=>[]));
+  const want=(which&&which.length)?which:['crossref','openalex','doaj','semantic'];
+  const log=[];
+  const jobs=want.map(function(name){
+    var fn={crossref:srcCrossref,openalex:srcOpenalex,doaj:srcDoaj,semantic:srcSemantic,wiki:srcWiki}[name];
+    var label={crossref:'Crossref',openalex:'OpenAlex',doaj:'DOAJ',semantic:'Semantic Scholar',wiki:'ويكيبيديا'}[name]||name;
+    if(!fn) return Promise.resolve({name:label,items:[]});
+    return fn(q).then(function(items){ return {name:label,items:items||[]}; })
+      .catch(function(e){ return {name:label,items:[],error:(e&&e.message)||'فشل'}; });
+  });
   const res=await Promise.all(jobs);
-  return res.flat();
+  var items=[], seen={};
+  res.forEach(function(r){
+    log.push({name:r.name,count:(r.items||[]).length,error:r.error||''});
+    (r.items||[]).forEach(function(it){
+      var key=(it.doi?('doi:'+String(it.doi).toLowerCase()):('t:'+norm(it.title||'').slice(0,80)));
+      if(seen[key]) return;
+      seen[key]=1; items.push(it);
+    });
+  });
+  return {items:items, log:log};
 }
 
 
@@ -1028,10 +1134,69 @@ async function unzipEntry(buf,name){
   throw new Error('مفيش نص في الملف ده');
 }
 async function docxText(blob){
-  var xml=new TextDecoder('utf-8').decode(await unzipEntry(await blob.arrayBuffer(),'word/document.xml'));
+  var xml=new TextDecoder('utf-8').decode(await unzipEntry(await readBytes(blob),'word/document.xml'));
   var t=xml.replace(/<w:tab[^>]*\/>/g,'\t').replace(/<w:br[^>]*\/>/g,'\n').replace(/<\/w:p>/g,'\n');
   t=t.replace(/<[^>]+>/g,'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&amp;/g,'&');
   return t.replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim();
+}
+function readAsTextFR(file){
+  return new Promise(function(res,rej){
+    try{
+      var r=new FileReader();
+      r.onload=function(){ res(String(r.result||'')); };
+      r.onerror=function(){ rej(new Error('مقدرتش أقرا الملف')); };
+      r.readAsText(file,'utf-8');
+    }catch(e){ rej(e); }
+  });
+}
+function readAsBufFR(file){
+  return new Promise(function(res,rej){
+    try{
+      var r=new FileReader();
+      r.onload=function(){ res(r.result); };
+      r.onerror=function(){ rej(new Error('مقدرتش أقرا الملف')); };
+      r.readAsArrayBuffer(file);
+    }catch(e){ rej(e); }
+  });
+}
+function androidBridge(){ try{ return window.AndroidBridge||null; }catch(e){ return null; } }
+function androidUri(){ try{ var b=androidBridge(); return (b&&b.lastUri)?String(b.lastUri()||''):''; }catch(e){ return ''; } }
+function androidName(){ try{ var b=androidBridge(); return (b&&b.lastName)?String(b.lastName()||''):''; }catch(e){ return ''; } }
+function isPicked(nm){
+  var an=androidName();
+  if(!an) return true;
+  if(!nm) return true;
+  if(nm===an) return true;
+  return (nm.indexOf(an)>=0 || an.indexOf(nm)>=0);
+}
+function b64ToBytes(s){ var bin=atob(s), n=bin.length, u=new Uint8Array(n); for(var i=0;i<n;i++) u[i]=bin.charCodeAt(i); return u; }
+async function readBytes(file){
+  // جوه التطبيق: اقرا الملف من content:// عن طريق الجسر (أضمن من FileReader في الـWebView)
+  var b=androidBridge(), uri=androidUri();
+  if(b && b.readFileBase64 && uri && (!file || isPicked(String(file.name||'')))){
+    try{
+      var s=String(b.readFileBase64(uri)||'');
+      if(s && s.indexOf('ERR:')!==0){ var u=b64ToBytes(s); if(u.length) return u.buffer; }
+    }catch(e){}
+  }
+  if(file.arrayBuffer){ try{ return await file.arrayBuffer(); }catch(e){} }
+  return await readAsBufFR(file);
+}
+async function readTextSmart(file){
+  var buf=null;
+  try{ buf=await readBytes(file); }catch(e){ return await readAsTextFR(file); }
+  var u=new Uint8Array(buf);
+  var enc='utf-8';
+  if(u.length>1 && u[0]===0xFF && u[1]===0xFE) enc='utf-16le';
+  else if(u.length>1 && u[0]===0xFE && u[1]===0xFF) enc='utf-16be';
+  var text='';
+  try{
+    text=new TextDecoder(enc).decode(u);
+  }catch(e){
+    text='';
+    for(var i=0;i<u.length;i++) text+=String.fromCharCode(u[i]);
+  }
+  return text.replace(/^\uFEFF/,'');
 }
 async function blobToText(blob,name,mime){
   var n=String(name||''), t=String(mime||'');
@@ -1085,15 +1250,26 @@ function b64BlobUrl(b64,type){
 }
 async function ensurePdfLib(){
   if(window.pdfjsLib) return window.pdfjsLib;
+  // في نسخة الأوفلاين/التطبيق المكتبة مدمجة جوه الصفحة نفسها (مش blob ولا CDN)
   try{
-    if(!PDF_URLS.main) PDF_URLS.main=b64BlobUrl(PDFJS_B64,'text/javascript');
-    if(PDF_URLS.main) await loadScript(PDF_URLS.main);
-    if(window.pdfjsLib){
-      if(!PDF_URLS.worker) PDF_URLS.worker=b64BlobUrl(PDFW_B64,'text/javascript');
-      if(PDF_URLS.worker) window.pdfjsLib.GlobalWorkerOptions.workerSrc=PDF_URLS.worker;
-      return window.pdfjsLib;
+    if(PDFJS_B64 && PDFJS_B64.length>1000){
+      if(!PDF_URLS.main) PDF_URLS.main=b64BlobUrl(PDFJS_B64,'text/javascript');
+      if(PDF_URLS.main) await loadScript(PDF_URLS.main);
     }
   }catch(e){}
+  if(window.pdfjsLib){
+    // لو الـworker مدمج في الصفحة، pdf.js بيشتغل على الـmain thread من غير Worker خالص
+    // (الـWorker من blob: بيتقفل في WebView على file://)
+    if(!window.pdfjsWorker){
+      try{
+        if(PDFW_B64 && PDFW_B64.length>1000){
+          if(!PDF_URLS.worker) PDF_URLS.worker=b64BlobUrl(PDFW_B64,'text/javascript');
+          if(PDF_URLS.worker) window.pdfjsLib.GlobalWorkerOptions.workerSrc=PDF_URLS.worker;
+        }
+      }catch(e){}
+    }
+    return window.pdfjsLib;
+  }
   await loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
   if(!window.pdfjsLib) throw new Error('مقدرتش أحمّل قارئ PDF — جرّب نت أو حوّل الملف لنص');
   window.pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -1118,15 +1294,48 @@ function fixPdfText(t){
   return out.join(' ');
 }
 async function pdfText(file){
-  await ensurePdfLib();
-  const buf=await file.arrayBuffer();
-  const doc=await window.pdfjsLib.getDocument({data:buf}).promise;
-  const pages=Math.min(doc.numPages,80); const out=[];
-  for(let i=1;i<=pages;i++){
-    const p=await doc.getPage(i); const c=await p.getTextContent();
-    out.push(c.items.map(x=>x.str).join(' '));
+  var reasons=[];
+  var uri=androidUri(), nm=String((file&&file.name)||'');
+  var b=androidBridge();
+  // (١) محرك أندرويد المدمج (PDFBox) — بيقرا الـcontent:// بنفسه، مش محتاج WebView
+  if(uri && b && b.pdfText && isPicked(nm)){
+    try{
+      var raw=String(b.pdfText(uri)||''), j=null;
+      try{ j=JSON.parse(raw); }catch(e){ reasons.push('محرك أندرويد: رد غير مفهوم'); }
+      if(j && j.ok && j.text && j.text.replace(/\s+/g,'').length){
+        return {text:fixPdfText(j.text), pages:j.pages||0, engine:'pdfbox'};
+      }
+      if(j && j.error) reasons.push('محرك أندرويد: '+j.error);
+      else if(j && !reasons.length) reasons.push('محرك أندرويد: مفيش نص مستخرج');
+    }catch(e){ reasons.push('محرك أندرويد: '+(e.message||e)); }
   }
-  return {text:fixPdfText(out.join('\n\n')), pages:doc.numPages};
+  // (٢) pdf.js
+  try{
+    await ensurePdfLib();
+    var buf=await readBytes(file);
+    var bytes=new Uint8Array(buf);
+    var hex4=function(u){ var a=[]; for(var k=0;k<Math.min(4,u.length);k++) a.push(('0'+u[k].toString(16)).slice(-2)); return a.join(' '); };
+    reasons.push('أول بايتات: '+hex4(bytes)+' · '+bytes.length+' بايت');
+    if(!(bytes[0]===0x25&&bytes[1]===0x50&&bytes[2]===0x44&&bytes[3]===0x46)){
+      var off=-1, lim=Math.min(bytes.length,4096)-4;
+      for(var k=0;k<lim;k++){ if(bytes[k]===0x25&&bytes[k+1]===0x50&&bytes[k+2]===0x44&&bytes[k+3]===0x46){ off=k; break; } }
+      if(off>0){ bytes=bytes.subarray(off); reasons.push('اتخطّينا '+off+' بايت قبل بداية الملف'); }
+      else if(!(bytes[0]===0x25&&bytes[1]===0x50)){ reasons.push('الملف مش PDF سليم (مفيش %PDF في أوله)'); }
+    }
+    var doc=await window.pdfjsLib.getDocument({data:bytes}).promise;
+    var pages=Math.min(doc.numPages,80), out=[];
+    for(var i=1;i<=pages;i++){
+      var pg=await doc.getPage(i); var c=await pg.getTextContent();
+      out.push(c.items.map(function(x){return x.str;}).join(' '));
+    }
+    var t=fixPdfText(out.join('\n\n'));
+    if(t.replace(/\s+/g,'').length) return {text:t, pages:doc.numPages, engine:'pdfjs'};
+    reasons.push('pdf.js: مفيش نص (يمكن الملف سكانر صور)');
+  }catch(e){
+    var m=(e&&e.message)?e.message:String(e);
+    reasons.push('pdf.js: '+m);
+  }
+  throw new Error('مقدرتش أستخرج نص الـPDF — '+(reasons.join(' | ')||'سبب غير معروف'));
 }
 
 /* ---------------- AI (Gemini, user key) ---------------- */
@@ -1319,8 +1528,8 @@ const GROUPS=[
  {id:'misc',name:'أدوات مساعدة',tint:'t-indigo',icon:'tool'}
 ];
 const TOOLS=[
- {id:'sources',name:'المصادر المفتوحة',short:'Crossref · OpenAlex · DOAJ',group:'discover',icon:'search',tint:'t-violet',kind:'sources',key:false,
-  desc:'ابحث في ملايين الأبحاث من المصادر المفتوحة، وضيف اللي يعجبك لمكتبتك أو لخّصه.'},
+ {id:'sources',name:'بحث المصادر والمراجع',short:'Crossref · OpenAlex · DOAJ · Semantic · ويكيبيديا',group:'discover',icon:'search',tint:'t-violet',kind:'sources',key:false,
+  desc:'ابحث في ملايين الأبحاث بالعربي والإنجليزي، وضيف المراجع لقائمتك بحالة «لسه ما اتحققش» مع APA وBibTeX جاهزين.'},
  {id:'compare',name:'مقارنة الدراسات السابقة',short:'جدول مقارنة وفجوة بحثية',group:'discover',icon:'layers',tint:'t-violet',kind:'ai',key:true,
   desc:'الصق ملخصات الدراسات السابقة، ويطلعلك جدول مقارنة وفجوة بحثية.',
   ph:'الصق ملخصات الدراسات (دراسة في كل فقرة، ومعاها السنة والمنهج لو متاح)…',
@@ -1510,36 +1719,65 @@ function viewAI(host,tool){
    '<div class="actions"><button class="btn" id="run">'+ic('spark')+' نفّذ</button>'+
    '<button class="btn ghost" id="clear">امسح</button>'+
    '<button type="button" class="mini" id="filebtn" style="margin-inline-start:auto;cursor:pointer">'+ic('upload')+' ارفع PDF أو Word أو نص</button>'+
-   '<input type="file" id="file" accept="application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,.pdf,.docx,.txt,.md,.csv,.rtf" style="display:none">'+
+   '<input type="file" id="file" accept="*/*" style="display:none">'+
    '<span class="small" id="finfo"></span></div>'+
+   '<div class="small no-print" id="fdiag" style="margin-top:8px;opacity:.85"></div>'+
    '<div class="hint">'+ic('shield')+' النص بيتبعت لمفتاحك إنت بس. شيل الأسماء والبيانات الحساسة قبل الإرسال لو البحث لسه منشور.</div></div>'+
    '<div id="res"></div>';
 
   if(PRELOAD&&PRELOAD.tool===tool.id&&PRELOAD.text){ $('#tin').value=PRELOAD.text; PRELOAD={text:'',tool:''}; }
-  if($('#filebtn')) $('#filebtn').addEventListener('click',function(){ try{ $('#file').click(); }catch(e){ toast('مقدرتش أفتح منتقي الملفات'); } });
+  var fdiag=function(msg){
+    var d=$('#fdiag'); if(!d) return;
+    d.textContent=msg||'';
+  };
+  var pickTimer=null;
+  if($('#filebtn')) $('#filebtn').addEventListener('click',function(){
+    fdiag('بيفتح منتقي الملفات…');
+    clearTimeout(pickTimer);
+    pickTimer=setTimeout(function(){
+      var inp=$('#file');
+      if(inp && (!inp.files || !inp.files.length)){
+        fdiag('منتقي الملفات رجع من غير ملف. جرّب تختار الملف من تطبيق «الملفات» على الموبايل.');
+      }
+    },45000);
+    try{ $('#file').click(); }catch(e){ fdiag('مقدرتش أفتح منتقي الملفات: '+e.message); toast('مقدرتش أفتح منتقي الملفات'); }
+  });
   $('#file').addEventListener('change',async function(ev){
-    var f=ev.target.files&&ev.target.files[0]; if(!f) return;
-    var info=$('#finfo'); if(info) info.textContent='جاري قراءة '+f.name+'…';
-    var nm=String(f.name||'');
+    clearTimeout(pickTimer);
+    var f=ev.target.files&&ev.target.files[0];
+    if(!f){ fdiag('المنتقي رجع من غير ملف (الملف مش متاح للتطبيق).'); return; }
+    var nm=String(f.name||''), sz=Math.round((f.size||0)/1024);
+    var info=$('#finfo');
+    var tag='الملف: '+nm+' · '+(sz>1024?arNum(Math.round(sz/1024))+' ميجا':arNum(sz)+' كيلو')+' · النوع: '+(f.type||'غير معروف')+(isApp()?' · تطبيق (جسر الملفات '+(androidBridge()&&androidBridge().readFileBase64?'متاح':'ناقص')+')':'');
+    fdiag(tag+' · بيقرا…');
+    if(info) info.textContent='جاري قراءة '+nm+'…';
     if(/\.doc$/i.test(nm) && !/\.docx$/i.test(nm)){
       if(info) info.textContent='';
+      fdiag(tag+' · مقفول: صيغة Word قديمة (.doc)');
       toast('ملفات Word القديمة (.doc) مش مدعومة — احفظها .docx أو PDF',4600);
       ev.target.value=''; return;
     }
-    if(f.size>30*1024*1024){ toast('الملف كبير ('+arNum(Math.round(f.size/1048576))+' ميجا) — ممكن ياخد وقت',4200); }
     try{
-      var text='';
+      var text='', how='';
       if(/\.pdf$/i.test(nm)||/pdf/i.test(f.type)){
-        var r=await pdfText(f); text=r.text; if(info) info.textContent=nm+' · '+arNum(r.pages)+' صفحة';
+        var r=await pdfText(f); text=r.text; how='اتقرأ PDF ('+arNum(r.pages)+' صفحة · '+(r.engine==='pdfbox'?'محرك أندرويد':'pdf.js')+')';
       } else if(/\.docx$/i.test(nm)||/wordprocessingml/.test(f.type)){
-        text=await docxText(f); if(info) info.textContent=nm+' · '+arNum(text.split(/\s+/).filter(Boolean).length)+' كلمة';
+        text=await docxText(f); how='اتقرأ Word';
       } else {
-        text=await f.text(); if(info) info.textContent=nm+' · '+arNum(text.split(/\s+/).filter(Boolean).length)+' كلمة';
+        text=await readTextSmart(f); how='اتقرأ نص';
       }
+      var words=text.split(/\s+/).filter(Boolean).length;
       if(!text || !text.trim()) throw new Error('الملف مفيهوش نص مقروء (يمكن يكون صور ممسوحة)');
       var ta=$('#tin'); ta.value=(ta.value?ta.value+'\n\n':'')+text;
-      toast('اتقرأ '+nm+' — '+arNum(text.split(/\s+/).filter(Boolean).length)+' كلمة');
-    }catch(e){ if(info) info.textContent=''; toast(errText(e),4600); }
+      if(info) info.textContent=nm+' · '+arNum(words)+' كلمة';
+      fdiag(tag+' · '+how+' · '+arNum(words)+' كلمة');
+      toast('اتقرأ '+nm+' — '+arNum(words)+' كلمة');
+    }catch(e){
+      if(info) info.textContent='';
+      var msg=(e&&e.message)?e.message:String(e);
+      fdiag(tag+' · فشل: '+msg);
+      toast('فشل قراءة '+nm+': '+msg,5200);
+    }
     ev.target.value='';
   });
   $('#clear').addEventListener('click',function(){ $('#tin').value=''; $('#res').innerHTML=''; });
@@ -1566,55 +1804,105 @@ function viewAI(host,tool){
 
 /* ---------------- sources ---------------- */
 var SRCLAST=[];
+function refFromItem(it){
+  return {id:uid(),ts:nowISO(),status:'pending',src:it.src||'',
+    authors:it.authors||'',year:it.year||'',title:it.title||'',
+    container:it.venue||'',doi:it.doi||'',url:it.url||'',
+    type:(it.type==='web'?'web':'article')};
+}
+function addRefItem(it,quiet){
+  var r=refFromItem(it);
+  S.refs.unshift(r); save();
+  if(!quiet) toast('اتضاف للمراجع — لسه ما اتحققش. اضغط «تحقق» في قائمة المراجع.');
+  return r;
+}
 function viewSources(host,q0){
-  host.innerHTML=crumb([['الرئيسية','#/'],['المصادر المفتوحة','']])+
-   '<div class="phead"><div class="tile t-violet">'+ic('search')+'</div><div><h1>المصادر المفتوحة</h1>'+
-   '<p>Crossref وOpenAlex وDOAJ. البحث مجاني وبلا مفتاح، والنتيجة بتتضاف لمكتبتك أو تتلخص بأداة التلخيص.</p>'+
-   '<div class="tags"><span class="tag ok">'+ic('check')+' بلا مفتاح</span><span class="tag">'+ic('link')+' روابط DOI رسمية</span></div></div></div>'+
+  host.innerHTML=crumb([['الرئيسية','#/'],['المصادر والمراجع','']])+
+   '<div class="phead"><div class="tile t-violet">'+ic('search')+'</div><div><h1>بحث في المصادر والمراجع</h1>'+
+   '<p>Crossref وOpenAlex وDOAJ وSemantic Scholar وويكيبيديا. البحث مجاني وبلا مفتاح، والنتيجة بتتضاف لقائمة المراجع أو لمكتبتك.</p>'+
+   '<div class="tags"><span class="tag ok">'+ic('check')+' بلا مفتاح</span><span class="tag">'+ic('link')+' روابط DOI رسمية</span><span class="tag">'+ic('quote')+' APA وBibTeX</span></div></div></div>'+
    '<div class="panel"><div class="searchbar" style="margin:0;max-width:none"><svg class="ic"><use href="#i-search"/></svg>'+
-   '<input id="q" placeholder="عنوان بحث أو DOI أو كلمات مفتاحية…" value="'+esc(q0||'')+'">'+
+   '<input id="q" placeholder="عنوان بحث أو DOI أو كلمات مفتاحية — بالعربي أو بالإنجليزي…" value="'+esc(q0||'')+'">'+
    '<button class="btn" id="go">ابحث</button></div>'+
    '<div class="chips" style="margin-top:10px">'+
    '<label class="chk"><input type="checkbox" id="s-crossref" checked> Crossref</label>'+
    '<label class="chk"><input type="checkbox" id="s-openalex" checked> OpenAlex</label>'+
    '<label class="chk"><input type="checkbox" id="s-doaj" checked> DOAJ</label>'+
-   '<span class="small">النتائج من المصادر دي بس، والمراجع الكاملة بتيجي من بيانات المصدر نفسه.</span></div></div>'+
+   '<label class="chk"><input type="checkbox" id="s-semantic" checked> Semantic Scholar</label>'+
+   '<label class="chk"><input type="checkbox" id="s-wiki"> ويكيبيديا</label>'+
+   '</div><div class="small" id="sstat" style="margin-top:8px"></div>'+
+   '<div class="hint" style="margin-top:8px">'+ic('shield')+' كل مرجع بتضيفه من هنا بيتحفظ بحالة «لسه ما اتحققش» لحد ما تدوس «تحقق» في قائمة المراجع، والتحقق بيدوّر عليه في نفس المصادر المفتوحة.</div></div>'+
    '<div id="res"></div>';
+  var picked=function(){
+    var out=[]; $$('#res [data-pick]').forEach(function(cb){ if(cb.checked) out.push(+cb.getAttribute('data-pick')); });
+    return out;
+  };
+  var drawSel=function(){
+    var n=picked().length, b=$('#addsel');
+    if(b){ b.textContent='أضف المختار للمراجع ('+arNum(n)+')'; b.disabled=!n; }
+  };
   var run=async function(){
     var q=$('#q').value.trim(); if(!q) return toast('اكتب كلمة للبحث');
     var which=[];
     if($('#s-crossref').checked) which.push('crossref');
     if($('#s-openalex').checked) which.push('openalex');
     if($('#s-doaj').checked) which.push('doaj');
+    if($('#s-semantic').checked) which.push('semantic');
+    if($('#s-wiki').checked) which.push('wiki');
     if(!which.length) return toast('اختار مصدر واحد على الأقل');
-    var host2=$('#res');
-    host2.innerHTML='<div class="busy"><span class="spin dark"></span> بيدور في '+which.length+' مصدر…</div>';
+    var box=$('#res');
+    if(navigator.onLine===false){ box.innerHTML='<div class="empty">'+ic('link')+'<div>مفيش اتصال بالإنترنت. البحث في المصادر محتاج نت — جرّب تاني بعد ما تتصل.</div></div>'; $('#sstat').textContent=''; return; }
+    box.innerHTML='<div class="busy"><span class="spin dark"></span> بيدور في '+arNum(which.length)+' مصدر…</div>';
+    $('#sstat').textContent='';
     try{
-      var items=await searchSources(q,which);
+      var r=await searchSources(q,which);
+      var items=r.items||[];
       SRCLAST=items;
-      if(!items.length){ host2.innerHTML='<div class="empty">'+ic('search')+'<div>مفيش نتائج للبحث ده. جرّب كلمات أقل أو بالإنجليزي.</div></div>'; return; }
-      host2.innerHTML='<div class="sect-head"><h2>'+arNum(items.length)+' نتيجة</h2><span class="small">'+esc(q)+'</span></div>'+items.map(function(it,i){
-        return '<div class="res-item"><h4>'+esc(it.title)+'</h4><div class="meta">'+
-          (it.authors?esc(clip(it.authors,120))+' · ':'')+(it.year?esc(it.year)+' · ':'')+(it.venue?esc(clip(it.venue,80))+' · ':'')+
+      $('#sstat').textContent=r.log.map(function(l){ return l.name+': '+(l.error?('مش متاح ('+l.error+')'):(arNum(l.count)+' نتيجة')); }).join(' · ');
+      if(!items.length){
+        box.innerHTML='<div class="empty">'+ic('search')+'<div>مفيش نتائج للبحث ده. جرّب كلمات أقل، أو بالإنجليزي، أو غيّر المصادر.</div></div>'; return;
+      }
+      box.innerHTML='<div class="sect-head"><h2>'+arNum(items.length)+' نتيجة</h2><span class="small">'+esc(q)+'</span></div>'+
+       '<div class="rowline" style="margin-bottom:10px"><button class="mini p" id="addsel" disabled>أضف المختار للمراجع (٠)</button>'+
+       '<span class="small" style="margin-inline-start:8px">علّم على اللي يعجبك، أو ضيف واحد واحد.</span></div>'+
+       items.map(function(it,i){
+        return '<div class="res-item"><div class="rowline"><h4 style="flex:1">'+esc(it.title)+'</h4>'+
+          '<label class="chk" style="margin-inline-start:auto"><input type="checkbox" data-pick="'+i+'"> اختار</label></div>'+
+          '<div class="meta">'+(it.authors?esc(clip(it.authors,120))+' · ':'')+(it.year?esc(it.year)+' · ':'')+(it.venue?esc(clip(it.venue,80))+' · ':'')+
           '<span class="badge2">'+esc(it.src)+'</span>'+(it.doi?' <span class="mono">'+esc(it.doi)+'</span>':'')+'</div>'+
           (it.abstract?'<div class="small" style="margin-top:6px">'+esc(clip(it.abstract,240))+'</div>':'')+
           '<div class="acts">'+(it.url?'<a class="mini" href="'+esc(it.url)+'" target="_blank" rel="noopener">افتح المصدر</a>':'')+
-          '<button class="mini p" data-lib="'+i+'">ضيف لمكتبتي</button>'+
+          '<button class="mini p" data-add="'+i+'">أضف للمراجع</button>'+
+          '<button class="mini" data-bib="'+i+'">BibTeX</button>'+
+          '<button class="mini" data-cite="'+i+'">APA</button>'+
+          '<button class="mini" data-lib="'+i+'">ضيف لمكتبتي</button>'+
           (it.abstract?'<button class="mini" data-sum="'+i+'">لخّص</button>':'')+
-          '<button class="mini" data-cite="'+i+'">مرجع APA</button></div></div>';
+          '</div></div>';
       }).join('');
-      host2.onclick=function(ev){
-        var b=ev.target.closest('[data-lib],[data-sum],[data-cite]'); if(!b) return;
-        var i=+(b.getAttribute('data-lib')||b.getAttribute('data-sum')||b.getAttribute('data-cite'));
-        var it=SRCLAST[i];
-        if(b.hasAttribute('data-lib')) libAdd({kind:'paper',title:it.title,authors:it.authors,year:it.year,venue:it.venue,doi:it.doi,url:it.url,abstract:it.abstract});
-        if(b.hasAttribute('data-sum')){ PRELOAD={text:it.title+'\n'+(it.authors||'')+'\n'+(it.abstract||''),tool:'summarize'}; location.hash='#/tool/summarize'; }
-        if(b.hasAttribute('data-cite')){
-          var ref={authors:it.authors,year:it.year,title:it.title,container:it.venue,doi:it.doi,url:it.url,type:'article'};
-          copyText(fmtCite(ref,S.settings.cite));
-        }
-      };
-    }catch(e){ host2.innerHTML='<div class="empty">مش قادر أوصل للمصادر. اتأكد من النت.</div>'; }
+      box.addEventListener('change',function(ev){ if(ev.target&&ev.target.hasAttribute('data-pick')) drawSel(); });
+      box.addEventListener('click',function(ev){
+        var b=ev.target.closest('[data-add],[data-bib],[data-cite],[data-lib],[data-sum],[data-pick]'); if(!b) return;
+        if(b.id==='addsel') return;
+        var i=+(b.getAttribute('data-add')||b.getAttribute('data-bib')||b.getAttribute('data-cite')||b.getAttribute('data-lib')||b.getAttribute('data-sum'));
+        var it=SRCLAST[i]; if(!it) return;
+        if(b.hasAttribute('data-add')){ addRefItem(it); b.textContent='اتضاف ✓'; b.disabled=true; return; }
+        if(b.hasAttribute('data-bib')){ copyText(toBibtex(refFromItem(it))); return; }
+        if(b.hasAttribute('data-cite')){ copyText(fmtCite(refFromItem(it),S.settings.cite)); return; }
+        if(b.hasAttribute('data-lib')){ libAdd({kind:'paper',title:it.title,authors:it.authors,year:it.year,venue:it.venue,doi:it.doi,url:it.url,abstract:it.abstract}); return; }
+        if(b.hasAttribute('data-sum')){ PRELOAD={text:it.title+'\n'+(it.authors||'')+'\n'+(it.abstract||''),tool:'summarize'}; location.hash='#/tool/summarize'; return; }
+      });
+      var sel=$('#addsel');
+      if(sel) sel.addEventListener('click',function(){
+        var ids=picked(); if(!ids.length) return;
+        ids.forEach(function(i){ if(SRCLAST[i]) addRefItem(SRCLAST[i],true); });
+        toast('اتضاف '+arNum(ids.length)+' مرجع — لسه ما اتحققوش. اضغط «تحقق» في قائمة المراجع.');
+        location.hash='#/tool/reflist';
+      });
+      drawSel();
+    }catch(e){
+      var msg=(e&&e.message)?e.message:String(e);
+      box.innerHTML='<div class="empty">'+ic('link')+'<div>مش قادر أوصل للمصادر ('+esc(clip(msg,120))+'). اتأكد من النت وجرّب تاني.</div></div>';
+    }
   };
   $('#go').addEventListener('click',run);
   $('#q').addEventListener('keydown',function(e){ if(e.key==='Enter') run(); });
@@ -1673,6 +1961,31 @@ function viewHadith(host){
 
 /* ---------------- citation form ---------------- */
 var CITE={type:'article',authors:'',year:'',title:'',container:'',publisher:'',vol:'',issue:'',pages:'',doi:'',url:''};
+var CITE_KEYS=['authors','year','title','container','publisher','vol','issue','pages','doi','url'];
+function applyCand(c,prefix){
+  if(!c) return;
+  var src={authors:c.authors,year:c.year,title:c.title,container:c.venue,publisher:c.publisher,
+    vol:c.volume,issue:c.issue,pages:c.pages,doi:c.doi,url:c.url};
+  CITE_KEYS.forEach(function(k){
+    var v=src[k];
+    if(v===undefined||v===null||v==='') return;
+    CITE[k]=String(v);
+    var el=document.getElementById(prefix+k);
+    if(el) el.value=CITE[k];
+  });
+}
+function candListHTML(list){
+  return list.map(function(c,i){
+    var extra=[c.volume?('مجلد '+c.volume):'',c.issue?('عدد '+c.issue):'',c.pages?('ص '+c.pages):''].filter(Boolean).join(' · ');
+    return '<div class="res-item"><h4>'+esc(c.title)+'</h4><div class="meta">'+
+      (c.authors?esc(clip(c.authors,110))+' · ':'')+(c.year?esc(c.year)+' · ':'')+
+      (c.venue?esc(clip(c.venue,70))+' · ':'')+'<span class="badge2">'+esc(c.src)+'</span>'+
+      (c.doi?' <span class="mono">'+esc(c.doi)+'</span>':'')+(extra?' · '+esc(extra):'')+
+      '</div><div class="acts"><button class="mini p" data-fill="'+i+'">املأ البيانات</button>'+
+      (c.url?'<a class="mini" href="'+esc(c.url)+'" target="_blank" rel="noopener">افتح المصدر</a>':'')+
+      '</div></div>';
+  }).join('');
+}
 function citeFields(idp){
   var f=[['authors','المؤلفون','اللقب، الاسم؛ اللقب، الاسم','wide'],['year','السنة','2024'],['title','العنوان','','wide'],
     ['container','المجلة أو الكتاب','',''],['publisher','الناشر','',''],['vol','المجلد',''],['issue','العدد',''],
@@ -1694,6 +2007,9 @@ function viewCite(host){
    '<div class="fld"><label>النمط</label><select class="sel" id="cstyle">'+
    STYLES.map(function(s){return '<option value="'+s+'"'+(s===S.settings.cite?' selected':'')+'>'+STYLE_LABEL[s]+'</option>'}).join('')+'</select></div></div>'+
    citeFields('c_')+
+   '<div class="actions"><button class="btn ghost" id="lookup">'+ic('search')+' دور عليه في المصادر</button>'+
+   '<span class="small" style="align-self:center">اكتب العنوان أو المؤلف أو الـDOI وسيبه يجبلك المؤلفين والسنة والمجلة والمجلد والصفحات</span></div>'+
+   '<div id="cand"></div>'+
    '<div class="actions"><button class="btn" id="copyc">نسخ المرجع</button>'+
    '<button class="btn ghost" id="addref">ضيف لقائمة المراجع</button><button class="btn ghost" id="copybib">نسخ BibTeX</button>'+
    '<button class="btn ghost" id="wordc">Word</button></div>'+
@@ -1705,6 +2021,24 @@ function viewCite(host){
     $('#cout').innerHTML='<p style="font-size:14px;line-height:2">'+esc(fmtCite(ref,S.settings.cite))+'</p>';
   };
   $$('input,select',host).forEach(function(el){ el.addEventListener('input',upd); el.addEventListener('change',upd); });
+  $('#lookup').addEventListener('click',async function(){
+    var r0=readCite('c_');
+    var q=(r0.doi||r0.title||r0.authors||'').trim();
+    if(!q) return toast('اكتب عنوان أو DOI أو مؤلف الأول');
+    var box=$('#cand');
+    if(navigator.onLine===false){ box.innerHTML='<div class="empty">'+ic('link')+'<div>مفيش اتصال بالنت — البحث عن المرجع محتاج نت.</div></div>'; return; }
+    box.innerHTML='<div class="busy"><span class="spin dark"></span> بيدور على المرجع…</div>';
+    try{
+      var res1=await lookupRef(q), list=res1.items||[];
+      if(!list.length){ box.innerHTML='<div class="empty">'+ic('search')+'<div>'+esc(res1.note||'مالقيتوش في المصادر المفتوحة. اكتب بياناته بإيدك.')+'</div></div>'; return; }
+      box.innerHTML='<div class="small" style="margin:8px 0">'+arNum(list.length)+' نسخة — اختار الصح وهتتملا الحقول:</div>'+candListHTML(list);
+      box.onclick=function(ev){
+        var b=ev.target.closest('[data-fill]'); if(!b) return;
+        applyCand(list[+b.getAttribute('data-fill')],'c_');
+        upd(); toast('اتملأت البيانات — راجعها قبل الحفظ');
+      };
+    }catch(e){ box.innerHTML='<div class="empty">مش قادر أوصل للمصادر ('+esc(clip(String((e&&e.message)||e),100))+'). اتأكد من النت.</div>'; }
+  });
   $('#copyc').addEventListener('click',function(){ copyText(fmtCite(readCite('c_'),S.settings.cite)); });
   $('#copybib').addEventListener('click',function(){
     var r=readCite('c_'); if(!r.title) return toast('اكتب عنوان المرجع');
@@ -1868,7 +2202,8 @@ function viewReflist(host){
    '<div class="frow"><div class="fld wide"><label>العنوان</label><input class="inp" id="n_title"></div></div>'+
    '<div class="frow"><div class="fld"><label>المجلة أو الناشر</label><input class="inp" id="n_container"></div>'+
    '<div class="fld"><label>DOI</label><input class="inp" id="n_doi"></div></div>'+
-   '<div class="actions"><button class="btn" id="addnew">ضيف وتحقّق</button></div></div></details>'+
+   '<div class="actions"><button class="btn" id="lookupnew">'+ic('search')+' دور عليه واملأ البيانات</button><button class="btn" id="addnew">ضيف وتحقّق</button></div>'+
+   '<div id="newcand"></div></div></details>'+
    '<details class="acc" id="bulkacc"><summary>لصق مجموعة مراجع دفعة واحدة</summary><div style="padding-top:10px">'+
    '<div class="fld wide"><label>الصق المراجع — كل مرجع في سطر، أو بينهم سطر فاضي</label>'+
    '<textarea class="ta" id="bulktext" style="min-height:150px" placeholder="١) محمود، أحمد. (٢٠٢٠). إدارة المعرفة في الجامعات. دار النشر، القاهرة.&#10;2) Smith, J. (2019). AI in education. Journal of Learning, 12(3), 45-60. https://doi.org/10.1000/xyz"></textarea></div>'+
@@ -1923,6 +2258,29 @@ function viewReflist(host){
   $('#bulkprev').addEventListener('click',function(ev){
     var b2=ev.target.closest('[data-bx]'); if(!b2) return;
     BULK.splice(+b2.getAttribute('data-bx'),1); drawBulk();
+  });
+  $('#lookupnew').addEventListener('click',async function(){
+    var q=($('#n_doi').value||'').trim()||($('#n_title').value||'').trim()||($('#n_authors').value||'').trim();
+    var box=$('#newcand');
+    if(!q){ box.innerHTML='<div class="small">اكتب العنوان أو الـDOI الأول.</div>'; return; }
+    if(navigator.onLine===false){ box.innerHTML='<div class="small">مفيش اتصال بالنت — البحث محتاج نت.</div>'; return; }
+    box.innerHTML='<div class="busy"><span class="spin dark"></span> بيدور…</div>';
+    try{
+      var res2=await lookupRef(q), list=res2.items||[];
+      if(!list.length){ box.innerHTML='<div class="small">'+esc(res2.note||'مالقيتوش في المصادر المفتوحة.')+'</div>'; return; }
+      box.innerHTML='<div class="small" style="margin:8px 0">'+arNum(list.length)+' نسخة — اختار الصح:</div>'+candListHTML(list);
+      box.onclick=function(ev){
+        var b=ev.target.closest('[data-fill]'); if(!b) return;
+        var c=list[+b.getAttribute('data-fill')];
+        applyCand(c,'n_');
+        if($('#n_authors')) $('#n_authors').value=c.authors||'';
+        if($('#n_year')) $('#n_year').value=c.year||'';
+        if($('#n_title')) $('#n_title').value=c.title||'';
+        if($('#n_container')) $('#n_container').value=c.venue||'';
+        if($('#n_doi')) $('#n_doi').value=c.doi||'';
+        toast('اتملأت البيانات — اضغط «ضيف وتحقّق»');
+      };
+    }catch(e){ box.innerHTML='<div class="small">مش قادر أوصل للمصادر.</div>'; }
   });
   $('#addnew').addEventListener('click',async function(){
     var ref={id:uid(),ts:nowISO(),authors:$('#n_authors').value.trim(),year:$('#n_year').value.trim(),
@@ -2154,7 +2512,7 @@ function viewThesis(host){
        var w=s.text?s.text.split(/\s+/).filter(Boolean).length:0;
        return '<div class="sec" data-sid="'+s.id+'"><div class="sec-h"><span class="dotst '+s.status+'"></span><b>'+esc(s.title)+'</b><span class="wc">'+(w?arNum(w)+' كلمة':'فاضي')+'</span><svg class="chev"><use href="#i-chev"/></svg></div>'+
        '<div class="sec-b"><textarea class="ta" data-t="'+s.id+'" placeholder="اكتب أو استخدم «أكمل البحث»…">'+esc(s.text)+'</textarea>'+
-       '<div class="actions"><button class="mini p" data-gen="'+s.id+'">أكمل البحث</button><button class="mini" data-improve="'+s.id+'">حسّن الأسلوب</button><button class="mini" data-del="'+s.id+'">امسح</button></div></div></div>';
+       '<div class="actions"><button class="mini p" data-gen="'+s.id+'">أكمل البحث</button><button class="mini" data-improve="'+s.id+'">حسّن الأسلوب</button><button class="mini" data-refs="'+s.id+'">اقترح مراجع للمبحث</button><button class="mini" data-del="'+s.id+'">امسح</button></div></div></div>';
      }).join('')+'</div>';
   }).join('')+
   '<div class="actions no-print"><button class="btn ghost" id="addchap">+ ضيف فصل</button><button class="btn ghost" id="addsec">+ ضيف مبحث</button><button class="btn ghost" id="rebuild">إعادة اقتراح الهيكل</button></div></div>'+
@@ -2163,7 +2521,7 @@ function viewThesis(host){
    '<div><h3 style="margin:0">تقدّم الرسالة</h3><div style="font-size:11px;color:var(--muted);font-weight:600">'+arNum(st.done)+' من '+arNum(st.total)+' مبحث</div></div></div>'+
    '<div class="refsum" style="margin-top:13px"><div><b class="num">'+arNum(st.words)+'</b><span>كلمة</span></div><div><b class="num">'+arNum(refs.length)+'</b><span>مرجع</span></div><div><b class="num" style="color:#DC2626">'+arNum(chk)+'</b><span>محتاج تأكيد</span></div></div></div>'+
    '<div class="panel"><h3>'+ic('quote')+' المراجع</h3><div class="small">'+arNum(ver)+' مرجع متحقق من Crossref وOpenAlex، و'+arNum(chk)+' محتاج تأكيد يدوي. أي مرجع مش موجود في المصادر المفتوحة بيتعلّم «محتاج تأكيد» ومش بيتكتب في التصدير كمرجع متحقق.</div>'+
-   '<div class="actions"><button class="mini p" id="gorefs">افتح قائمة المراجع</button></div></div>'+
+   '<div class="actions"><button class="mini p" id="gorefs">افتح قائمة المراجع</button><button class="mini" id="refsfromtitle">اقترح مراجع من عنوان الرسالة</button></div></div>'+
    '<div class="panel"><h3>'+ic('grid')+' أدوات الرسالة</h3>'+
    '<div class="act" data-tt="abstract"><span class="sq t-pink">'+ic('pen')+'</span><div>المستخلص والكلمات المفتاحية<small>عربي وإنجليزي</small></div></div>'+
    '<div class="act" data-tt="questions"><span class="sq t-amber">'+ic('hadith')+'</span><div>أسئلة المناقشة المتوقعة<small>بإجابات ونقاط ضعف</small></div></div>'+
@@ -2251,11 +2609,23 @@ function wireThesis(host,th){
     if(g){ genOne(T(),g.getAttribute('data-gen'),g); return; }
     var im=t.closest('[data-improve]');
     if(im){ improve(T(),im.getAttribute('data-improve'),im); return; }
+    var rf=t.closest('[data-refs]');
+    if(rf){
+      var sec3=findSec(T(),rf.getAttribute('data-refs'));
+      var q3=refQueryFrom((sec3&&sec3.text)||'', (sec3&&sec3.title)||T().meta.title||'');
+      if(!q3) return toast('المبحث فاضي — اكتب سطرين أو استخدم «اقترح مراجع من عنوان الرسالة»');
+      location.hash='#/sources?q='+encodeURIComponent(q3); return;
+    }
     var dl=t.closest('[data-del]');
     if(dl){ var sid=dl.getAttribute('data-del'); var sec=findSec(T(),sid); if(sec){ sec.text=''; sec.status='new'; save(); render(); } return; }
     var tt=t.closest('[data-tt]');
     if(tt){ thesisAI(tt.getAttribute('data-tt'),T()); return; }
     if(t.id==='gorefs'){ location.hash='#/tool/reflist'; return; }
+    if(t.id==='refsfromtitle'){
+      var q4=refQueryFrom('', T().meta.title||'');
+      if(!q4) return toast('اكتب عنوان الرسالة الأول');
+      location.hash='#/sources?q='+encodeURIComponent(q4); return;
+    }
     if(t.id==='editmeta'){ var th2=T(); th2.editing=true; th2.built=false; save(); render(); return; }
     if(t.id==='rebuild'){ if(confirm('إعادة اقتراح الهيكل هتمسح المباحث الحالية. متأكد؟')){ var th3=T(); th3.outline=[]; buildOutline(th3); render(); } return; }
     if(t.id==='addchap'){ var name=prompt('اسم الفصل الجديد'); if(name){ var th4=T(); th4.outline.push({id:uid(),title:name,sections:[{id:uid(),title:'مبحث أول',text:'',status:'new'}]}); save(); render(); } return; }
