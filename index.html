@@ -1406,7 +1406,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.5';
+var APP_VER='3.6';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -1576,6 +1576,63 @@ function withEof(u){
   for(var i=0;i<t.length;i++) v[u.length+i]=t.charCodeAt(i);
   return v;
 }
+
+/* إعادة بناء بنية الـPDF من الصفر: مسح الكائنات + xref جديد + trailer + %%EOF */
+function bytesToLatin1(u){
+  var out='', CH=8192;
+  for(var i=0;i<u.length;i+=CH){ out+=String.fromCharCode.apply(null,u.subarray(i,i+CH)); }
+  return out;
+}
+function rebuildPdfBytes(u){
+  var s=bytesToLatin1(u);
+  var re=/(\d{1,10})\s+(\d{1,5})\s+obj\b/g, m, objs={}, maxNum=0;
+  while((m=re.exec(s))!==null){
+    var num=parseInt(m[1],10);
+    if(!(num>0) || num>2000000) continue;
+    var start=m.index;
+    var e=s.indexOf('endobj',start);
+    if(e<0) e=Math.min(s.length,start+200000);
+    objs[num]={off:start, body:s.slice(start, Math.min(e+6,start+400000))};
+    if(num>maxNum) maxNum=num;
+  }
+  var nums=Object.keys(objs).map(Number).sort(function(a,b){return a-b;});
+  if(!nums.length) throw new Error('مفيش كائنات PDF مفهومة في الملف');
+  var catNum=0, infoNum=0;
+  for(var i=0;i<nums.length;i++){
+    var b=objs[nums[i]].body;
+    if(!catNum && /\/Type\s*\/Catalog/.test(b)) catNum=nums[i];
+    if(!infoNum && /\/Type\s*\/Info\b/.test(b)) infoNum=nums[i];
+  }
+  if(!catNum) throw new Error('مفيش كتالوج (Catalog) في الملف — يمكن الكائنات مضغوطة');
+  var out=['%PDF-1.7\n%\xe2\xe3\xcf\xd3\n'];
+  var offsets={}, pos=out[0].length;
+  for(var j=0;j<nums.length;j++){
+    var n2=nums[j];
+    var head=n2+' 0 obj\n';
+    offsets[n2]=pos;
+    out.push(head);
+    pos+=head.length;
+    var body=objs[n2].body.replace(/^\d+\s+\d+\s+obj\b/,'').replace(/endobj\s*$/,'');
+    out.push(body+'\nendobj\n');
+    pos+=body.length+8;
+  }
+  var xrefPos=pos;
+  var lines=['xref\n0 '+(maxNum+1)+'\n','0000000000 65535 f \n'];
+  for(var k=1;k<=maxNum;k++){
+    if(offsets[k]!==undefined){
+      var off=String(offsets[k]);
+      while(off.length<10) off='0'+off;
+      lines.push(off+' 00000 n \n');
+    } else {
+      lines.push('0000000000 65535 f \n');
+    }
+  }
+  var trailer='trailer\n<< /Size '+(maxNum+1)+' /Root '+catNum+' 0 R'+(infoNum?(' /Info '+infoNum+' 0 R'):'')+' >>\nstartxref\n'+xrefPos+'\n%%EOF\n';
+  var full=out.join('')+lines.join('')+trailer;
+  var bytes=new Uint8Array(full.length);
+  for(var q=0;q<full.length;q++) bytes[q]=full.charCodeAt(q)&0xff;
+  return bytes;
+}
 /* يفتح الـPDF في المتصفح بأربع مراحل: pdf.js → إصلاح pdf-lib → ذيل %%EOF → PDFium */
 async function openPdfAny(file,password){
   await ensurePdfLib();
@@ -1609,6 +1666,14 @@ async function openPdfAny(file,password){
       var d2=await tryPdfJs(fixed);
       if(d2) return {kind:'pdfjs',doc:d2,bytes:fixed,truncated:truncated,tag:'pdf-lib/'+cands[i2].tag};
     }catch(e2){ lastErr=e2; tried.push('pdf-lib/'+cands[i2].tag); }
+  }
+  for(var i4=0;i4<cands.length;i4++){
+    try{
+      var rebuilt=rebuildPdfBytes(cands[i4].bytes.slice());
+      var d4=await tryPdfJs(rebuilt);
+      if(d4) return {kind:'pdfjs',doc:d4,bytes:rebuilt,truncated:truncated,tag:'إعادة بناء/'+cands[i4].tag};
+      cands.push({bytes:rebuilt,tag:'إعادة بناء'});
+    }catch(e6){ lastErr=e6; tried.push('إعادة بناء/'+cands[i4].tag); }
   }
   for(var i3=0;i3<cands.length;i3++){
     try{
