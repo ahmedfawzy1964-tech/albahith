@@ -1339,6 +1339,15 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
+var APP_VER='2.6';
+function appVersion(){
+  try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
+  return APP_VER;
+}
+function ocrDiag(){
+  try{ var b=androidBridge(); if(b&&b.ocrDiag) return JSON.parse(String(b.ocrDiag()||'{}')||'{}'); }catch(e){}
+  return {};
+}
 function ocrReady(){
   var b=androidBridge();
   return !!(b && b.startOcr && androidUri());
@@ -1348,6 +1357,12 @@ function ocrPageCount(){
 }
 function ocrCancel(){
   try{ var b=androidBridge(); if(b&&b.cancelOcr) b.cancelOcr(); }catch(e){}
+}
+function ocrDiagLine(){
+  var d=ocrDiag();
+  if(!d||!d.file) return 'فحص OCR: مش متاح.';
+  var kb=Math.round((d.size||0)/1024), sz=kb>1024?(arNum(Math.round(kb/1024))+' ميجا'):(arNum(kb)+' كيلو');
+  return 'المحرك: Tesseract فقط · ملف اللغة: '+esc(d.file)+' · '+(d.exists?('موجود ('+sz+')'):'ناقص!');
 }
 function ocrPdf(){
   return new Promise(function(res,rej){
@@ -1781,7 +1796,7 @@ function viewAI(host,tool){
     if(!f){ fdiag('المنتقي رجع من غير ملف (الملف مش متاح للتطبيق).'); return; }
     var nm=String(f.name||''), sz=Math.round((f.size||0)/1024);
     var info=$('#finfo');
-    var tag='الملف: '+nm+' · '+(sz>1024?arNum(Math.round(sz/1024))+' ميجا':arNum(sz)+' كيلو')+' · النوع: '+(f.type||'غير معروف')+(isApp()?' · تطبيق (جسر الملفات '+(androidBridge()&&androidBridge().readFileBase64?'متاح':'ناقص')+')':'');
+    var tag='الإصدار '+arNum(appVersion())+' · الملف: '+nm+' · '+(sz>1024?arNum(Math.round(sz/1024))+' ميجا':arNum(sz)+' كيلو')+' · النوع: '+(f.type||'غير معروف')+(isApp()?' · تطبيق (جسر الملفات '+(androidBridge()&&androidBridge().readFileBase64?'متاح':'ناقص')+')':'');
     fdiag(tag+' · بيقرا…');
     if(info) info.textContent='جاري قراءة '+nm+'…';
     if(/\.doc$/i.test(nm) && !/\.docx$/i.test(nm)){
@@ -1816,6 +1831,7 @@ function viewAI(host,tool){
         var head=esc(tag)+' · الملف سكانر (مفيش نص مستخرج)';
         if(dd){
           dd.innerHTML=head+
+            '<div class="small" style="margin-top:6px">'+ocrDiagLine()+'</div>'+
             '<div class="small" style="margin-top:6px">'+(pages>0?('عدد الصفحات: '+arNum(pages)+' · المتوقع حوالي '+arNum(est)+' دقيقة.'):'عدد الصفحات مش معروف.')+
             ' OCR بيشتغل على الجهاز من غير نت، صفحة صفحة، وتقدر توقفه في أي وقت.</div>'+
             '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="mini p" id="ocrgo">ابدأ الـOCR (عربي)</button>'+
