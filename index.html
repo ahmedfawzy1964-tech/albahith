@@ -661,6 +661,11 @@ function b64(str){ return bytesToB64(new TextEncoder().encode(str)); }
 function safeName(n){
   return String(n||'Bahith-AlZaki').replace(/[\\/:*?"<>|\r\n]+/g,'-').replace(/\s+/g,' ').trim().slice(0,80)||'Bahith-AlZaki';
 }
+function brandName(n){
+  var v=String(n||'').trim();
+  if(!v) return 'Bahith-AlZaki';
+  return /^Bahith-/.test(v) ? v : 'Bahith-'+v;
+}
 function download(name,data,mime){
   name=safeName(name);
   var bin=data instanceof Uint8Array;
@@ -1170,11 +1175,11 @@ function htmlToBlocks(html){
 function exportWord(title,bodyHTML){
   var blocks=htmlToBlocks('<h1>'+esc(title||'')+'</h1>'+bodyHTML);
   if(!blocks.length){ toast('مفيش محتوى للتصدير'); return; }
-  download(safeName(title||'مستند')+'.docx', makeDocx(blocks), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  download(safeName(brandName(title||'مستند'))+'.docx', makeDocx(blocks), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
 }
 function exportDocx(title,blocks){
   if(!blocks||!blocks.length){ toast('مفيش محتوى للتصدير'); return; }
-  download(safeName(title||'مستند')+'.docx', makeDocx(blocks), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  download(safeName(brandName(title||'مستند'))+'.docx', makeDocx(blocks), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
 }
 function blocksToHTML(blocks){
   return (blocks||[]).map(function(b){
@@ -1198,7 +1203,7 @@ function printHTML(title,bodyHTML,noHeading){
   };
   document.documentElement.classList.add('printing');
   if(isApp()&&window.AndroidBridge.printPage){
-    try{ window.AndroidBridge.printPage(title||'الباحث الذكي'); setTimeout(cleanup,180000); return; }catch(e){}
+    try{ window.AndroidBridge.printPage(brandName(title||'الباحث الذكي')); setTimeout(cleanup,180000); return; }catch(e){}
   }
   try{ window.print(); }catch(e){ toast('المتصفح مش سامح بالطباعة'); }
   setTimeout(cleanup,3000);
@@ -1377,10 +1382,11 @@ function resultPanel(host,o){
     var b=ev.target.closest('[data-a]'); if(!b) return;
     var a=b.getAttribute('data-a');
     var plain=wrap.querySelector('.out').innerText;
+    var base=brandName(o.fname||'Bahith-AlZaki');
     if(a==='copy') copyText(plain);
-    if(a==='txt') download((o.fname||'Bahith-AlZaki')+'.txt',plain);
-    if(a==='word') exportWord(o.fname||'Bahith-AlZaki',(o.title?'<h1>'+esc(o.title)+'</h1>':'')+o.html);
-    if(a==='pdf') printHTML(o.title||'الباحث الذكي',(o.title?'<h1>'+esc(o.title)+'</h1>':'')+o.html);
+    if(a==='txt') download(base+'.txt',plain);
+    if(a==='word') exportWord(base,(o.title?'<h1>'+esc(o.title)+'</h1>':'')+o.html);
+    if(a==='pdf') printHTML(base,(o.title?'<h1>'+esc(o.title)+'</h1>':'')+o.html);
     if(a==='lib'){ libAdd({kind:'note',title:o.title||'ملاحظة',text:plain}); }
   });
   wrap.scrollIntoView({behavior:'smooth',block:'start'});
@@ -1441,7 +1447,7 @@ function viewAI(host,tool){
     });
     try{
       var out=await ai(tool.prompt(text,f));
-      resultPanel($('#res'),{title:tool.name,html:md(out),fname:tool.id});
+      resultPanel($('#res'),{title:tool.name,html:md(out),fname:tool.name});
       recent('ai',tool.name,clip(text.replace(/\s+/g,' '),70),'#/tool/'+tool.id);
     }catch(e){ toast(errText(e),4200); }
     finally{ btn.disabled=false; btn.innerHTML=old; }
@@ -1915,14 +1921,14 @@ function thesisAI(kind,th){
       var b=this; b.disabled=true; b.innerHTML='<span class="spin"></span>';
       try{
         var r=await ai(thContext(th)+'\n\nده جدول نتائج SPSS:\n"""\n'+t+'\n"""\n\nاكتب تفسيراً أكاديمياً للنتائج: المتغيرات، مستوى الدلالة، هل الفروض اتحققت، وحجم الأثر لو موجود، وجملة جاهزة للنقل في الفصل الرابع. ما تخترعش أرقام مش في الجدول.');
-        resultPanel(out,{title:'تفسير نتائج SPSS',html:md(r),fname:'spss'});
+        resultPanel(out,{title:'تفسير نتائج SPSS',html:md(r),fname:'تفسير-نتائج-SPSS'});
       }catch(e){ toast(errText(e),4200); b.disabled=false; b.textContent='فسّر النتائج'; }
     });
     return;
   }
   out.innerHTML='<div class="panel"><div class="busy"><span class="spin dark"></span> جاري التنفيذ…</div></div>';
   ai(p).then(function(r){
-    resultPanel(out,{title:kind==='abstract'?'المستخلص والكلمات المفتاحية':kind==='questions'?'أسئلة المناقشة':'خطة البحث',html:md(r),fname:kind});
+    resultPanel(out,{title:kind==='abstract'?'المستخلص والكلمات المفتاحية':kind==='questions'?'أسئلة المناقشة':'خطة البحث',html:md(r),fname:(kind==='abstract'?'المستخلص-والكلمات-المفتاحية':kind==='questions'?'أسئلة-المناقشة':'خطة-البحث')});
     recent('thesis',kind==='abstract'?'مستخلص الرسالة':kind==='questions'?'أسئلة المناقشة':'خطة البحث',th.meta.title||'','#/thesis');
   }).catch(function(e){
     out.innerHTML='<div class="panel"><div class="small">'+esc(errText(e))+'</div></div>';
