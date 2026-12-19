@@ -732,7 +732,7 @@ function thesisSnapshot(quiet){
   var st=thStats(th);
   var snap=saveProject({kind:'thesis',ref:th.id,
     title:th.meta.title||'رسالة بدون عنوان',
-    sub:[th.meta.college,th.meta.dept,th.meta.spec].filter(Boolean).join(' · '),
+    sub:[th.meta.degree,th.meta.college,th.meta.dept,th.meta.spec].filter(Boolean).join(' · '),
     progress:arNum(st.done)+' من '+arNum(st.total)+' مبحث · '+arNum(st.words)+' كلمة',
     thesis:JSON.parse(JSON.stringify(th))});
   if(!quiet) toast('اتحفظت في شغلي المحفوظ');
@@ -1975,9 +1975,18 @@ function pickStruct(spec){
   }
   return STRUCTS[0];
 }
+const DEG_STD=['ماجستير','دكتوراه'];
+function degSelect(cur){
+  cur=cur||'';
+  var other=cur && DEG_STD.indexOf(cur)<0;
+  return '<select class="sel" id="m_degree">'+
+    '<option value=""'+(cur?'':' selected')+'>— اختر الدرجة —</option>'+
+    DEG_STD.map(function(d){return '<option value="'+d+'"'+(cur===d?' selected':'')+'>'+d+'</option>'}).join('')+
+    '<option value="__other"'+(other?' selected':'')+'>درجة تانية…</option></select>';
+}
 function newThesis(){
   return {id:uid(),created:nowISO(),
-   meta:{college:'',dept:'',spec:'',title:'',method:'وصفي تحليلي',sample:'',lang:'عربي',cite:'APA',student:''},
+   meta:{college:'',dept:'',spec:'',title:'',method:'وصفي تحليلي',sample:'',lang:'عربي',cite:'APA',student:'',degree:''},
    outline:[],built:false};
 }
 function buildOutline(th){
@@ -2029,18 +2038,27 @@ function viewThesis(host){
     '<div class="fld"><label>القسم</label><input class="inp" id="m_dept" value="'+esc(th.meta.dept)+'" placeholder="إدارة الأعمال"></div>'+
     '<div class="fld"><label>التخصص</label><input class="inp" id="m_spec" value="'+esc(th.meta.spec)+'" placeholder="إدارة أعمال دولية"></div></div>'+
     '<div class="frow"><div class="fld"><label>اسم الباحث</label><input class="inp" id="m_student" value="'+esc(th.meta.student||'')+'" placeholder="الاسم كما تحبه على الغلاف"></div>'+
-    '<div class="fld wide"><label>عنوان الرسالة</label><input class="inp" id="m_title" value="'+esc(th.meta.title)+'" placeholder="أثر … على …"></div></div>'+
+    '<div class="fld"><label>الدرجة العلمية</label>'+degSelect(th.meta.degree)+
+    '<input class="inp" id="m_degree_x" style="margin-top:8px;display:none" value="'+esc(DEG_STD.indexOf(th.meta.degree)>-1?'':(th.meta.degree||''))+'" placeholder="اكتب الدرجة (مثال: دبلوم)"></div></div>'+
+    '<div class="frow"><div class="fld wide"><label>عنوان الرسالة</label><input class="inp" id="m_title" value="'+esc(th.meta.title)+'" placeholder="أثر … على …"></div></div>'+
     '<div class="frow"><div class="fld"><label>المنهج</label><input class="inp" id="m_method" value="'+esc(th.meta.method)+'" placeholder="وصفي تحليلي"></div>'+
     '<div class="fld"><label>العينة</label><input class="inp" id="m_sample" value="'+esc(th.meta.sample)+'" placeholder="٣٢٠ موظفاً في ٣ جهات"></div>'+
     '<div class="fld"><label>اللغة</label><select class="sel" id="m_lang"><option>عربي</option><option>إنجليزي</option></select></div>'+
     '<div class="fld"><label>نمط التوثيق</label><select class="sel" id="m_cite">'+STYLES.map(function(s){return '<option value="'+s+'"'+(s===(th.meta.cite||'APA')?' selected':'')+'>'+STYLE_LABEL[s]+'</option>'}).join('')+'</select></div></div>'+
     '<div class="actions"><button class="btn" id="build">'+ic('spark')+' '+(th.editing?'حفظ البيانات':'اقترح الهيكل وابدأ')+'</button></div>'+
     '<div class="hint">'+ic('shield')+' الهيكل مقترح حسب التخصص وتقدر تعدّل المباحث بعد كده. كل حاجة بتتحفظ على جهازك.</div></div>';
+    if($('#m_degree')){
+      var dsel=$('#m_degree'), dx=$('#m_degree_x');
+      var tog=function(){ if(dx) dx.style.display=(dsel.value==='__other')?'':'none'; };
+      dsel.addEventListener('change',tog); tog();
+    }
     $('#build').addEventListener('click',function(){
       th.meta.college=$('#m_college').value.trim(); th.meta.dept=$('#m_dept').value.trim();
       th.meta.spec=$('#m_spec').value.trim(); th.meta.title=$('#m_title').value.trim();
       th.meta.method=$('#m_method').value.trim(); th.meta.sample=$('#m_sample').value.trim();
       th.meta.student=$('#m_student').value.trim();
+      var dv=$('#m_degree')?$('#m_degree').value:'';
+      th.meta.degree=(dv==='__other')?(($('#m_degree_x')||{}).value||'').trim():dv;
       th.meta.lang=$('#m_lang').value; th.meta.cite=$('#m_cite').value;
       if(!th.meta.title) return toast('اكتب عنوان الرسالة');
       S.settings.cite=th.meta.cite;
@@ -2055,7 +2073,7 @@ function viewThesis(host){
   var chk=refs.filter(function(r){return r.status!=='verified'}).length;
   host.innerHTML=crumb([['الرئيسية','#/'],['الرسالة العلمية','']])+
   '<div class="phead"><div class="tile t-violet">'+ic('book')+'</div><div><h1>'+esc(th.meta.title||'الرسالة العلمية')+'</h1>'+
-  '<p>'+esc([th.meta.student?('إعداد: '+th.meta.student):'',th.meta.college,th.meta.dept,th.meta.spec].filter(Boolean).join(' · '))+'</p>'+
+  '<p>'+esc([th.meta.student?('إعداد: '+th.meta.student):'',th.meta.degree,th.meta.college,th.meta.dept,th.meta.spec].filter(Boolean).join(' · '))+'</p>'+
   '<div class="tags"><span class="tag">'+ic('key')+' مفتاح Gemini</span><span class="tag ok">'+ic('check')+' '+arNum(st.done)+' من '+arNum(st.total)+' مبحث</span></div></div>'+
   '<div class="ha no-print"><button class="btn ghost" id="exw">'+ic('down')+' Word</button><button class="btn" id="exp">'+ic('down')+' PDF</button></div></div>'+
   '<div class="actions no-print" style="margin:-6px 0 10px;flex-wrap:wrap">'+
@@ -2067,6 +2085,7 @@ function viewThesis(host){
   '<div class="meta-grid"><div class="mi"><span>الكلية</span><b>'+esc(th.meta.college||'-')+'</b></div><div class="mi"><span>القسم</span><b>'+esc(th.meta.dept||'-')+'</b></div>'+
   '<div class="mi"><span>التخصص</span><b>'+esc(th.meta.spec||'-')+'</b></div><div class="mi"><span>اللغة</span><b>'+esc(th.meta.lang)+'</b></div>'+
   '<div class="mi"><span>الباحث</span><b>'+esc(th.meta.student||'-')+'</b></div>'+
+  '<div class="mi"><span>الدرجة العلمية</span><b>'+esc(th.meta.degree||'-')+'</b></div>'+
   '<div class="mi" style="grid-column:span 2"><span>عنوان الرسالة</span><b>'+esc(th.meta.title||'-')+'</b></div>'+
   '<div class="mi"><span>المنهج</span><b>'+esc(th.meta.method||'-')+'</b></div><div class="mi"><span>العينة</span><b>'+esc(th.meta.sample||'-')+'</b></div></div>'+
   '<div class="cite"><span class="lbl">نمط التوثيق</span>'+STYLES.map(function(s){return '<span class="cstyle'+(s===th.meta.cite?' on':'')+'" data-st="'+s+'">'+STYLE_LABEL[s]+'</span>'}).join('')+'</div></div>'+
@@ -2141,6 +2160,7 @@ function thesisBlocks(th){
   var b=[];
   b.push({t:'title',text:th.meta.title||'الرسالة العلمية'});
   if(th.meta.student) b.push({t:'sub',text:'إعداد الباحث: '+th.meta.student});
+  if(th.meta.degree) b.push({t:'sub',text:'الدرجة العلمية: '+th.meta.degree});
   var sub=[th.meta.college,th.meta.dept,th.meta.spec].filter(Boolean).join(' · ');
   if(sub) b.push({t:'sub',text:sub});
   (th.outline||[]).forEach(function(c){
