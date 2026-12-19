@@ -1311,7 +1311,8 @@ async function pdfText(file){
   }
   // (٢) pdf.js
   try{
-    await ensurePdfLib();
+    var preDoc=null;
+    try{ preDoc=await openPdfDoc(file); }catch(e0){ reasons.push('فتح الـPDF: '+((e0&&e0.message)||e0)); }
     var buf=await readBytes(file);
     var bytes=new Uint8Array(buf);
     var hex4=function(u){ var a=[]; for(var k=0;k<Math.min(4,u.length);k++) a.push(('0'+u[k].toString(16)).slice(-2)); return a.join(' '); };
@@ -1322,7 +1323,7 @@ async function pdfText(file){
       if(off>0){ bytes=bytes.subarray(off); reasons.push('اتخطّينا '+off+' بايت قبل بداية الملف'); }
       else if(!(bytes[0]===0x25&&bytes[1]===0x50)){ reasons.push('الملف مش PDF سليم (مفيش %PDF في أوله)'); }
     }
-    var doc=await window.pdfjsLib.getDocument({data:bytes}).promise;
+    var doc=preDoc||await window.pdfjsLib.getDocument({data:bytes}).promise;
     var pages=Math.min(doc.numPages,80), out=[];
     for(var i=1;i<=pages;i++){
       var pg=await doc.getPage(i); var c=await pg.getTextContent();
@@ -1339,7 +1340,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='2.9';
+var APP_VER='3.0';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -1351,6 +1352,15 @@ function ocrDiag(){
 function ocrReady(){
   var b=androidBridge();
   return !!(b && b.startOcr && androidUri());
+}
+function pdfProbe(){
+  try{ var b=androidBridge(); if(b&&b.pdfProbe) return JSON.parse(String(b.pdfProbe(androidUri())||'{}')||'{}'); }catch(e){}
+  return {};
+}
+function pagesLine(probe,pages,est){
+  if(pages>0) return 'عدد الصفحات: '+arNum(pages)+' · المتوقع حوالي '+arNum(est)+' دقيقة.';
+  if(isApp()&&probe&&probe.ok===false) return 'PdfRenderer رفض الملف: '+esc(probe.error||'سبب غير معروف')+' ('+arNum(Math.round((probe.bytes||0)/1024))+' كيلو)';
+  return 'عدد الصفحات مش معروف.';
 }
 function ocrPageCount(){
   try{ var b=androidBridge(); return (b&&b.ocrPageCount)?(b.ocrPageCount(androidUri())||-1):-1; }catch(e){ return -1; }
@@ -1424,19 +1434,35 @@ function cleanOcr(t){
   return out.join('\n');
 }
 async function pdfPageCount(file){
+  try{ var d=await openPdfDoc(file); return d.numPages; }catch(e){ return -1; }
+}
+async function openPdfDoc(file,password){
+  await ensurePdfLib();
+  var buf=await readBytes(file);
+  var data=new Uint8Array(buf);
   try{
-    await ensurePdfLib();
-    var buf=await readBytes(file);
-    var d=await window.pdfjsLib.getDocument({data:new Uint8Array(buf)}).promise;
-    return d.numPages;
-  }catch(e){ return -1; }
+    var opt={data:data};
+    if(password) opt.password=password;
+    return await window.pdfjsLib.getDocument(opt).promise;
+  }catch(e1){
+    if(e1 && (e1.name==='PasswordException' || /password/i.test(String(e1.message||'')))){
+      if(!password){
+        var pw=prompt('الملف محمي بكلمة سر. اكتبها لفتحه:');
+        if(pw) return await openPdfDoc(file,pw);
+      }
+      throw new Error('الملف محمي بكلمة سر ومفتوحش');
+    }
+    try{
+      return await window.pdfjsLib.getDocument({data:data,stopAtErrors:false,isEvalSupported:false}).promise;
+    }catch(e2){
+      throw new Error('مقدرتش أقرا بنية الـPDF في المتصفح ('+((e1&&e1.message)||e1)+')');
+    }
+  }
 }
 async function ocrWebPdf(file,onProg){
   var T=await loadTjs();
   var base=tjsBase();
-  await ensurePdfLib();
-  var buf=await readBytes(file);
-  var doc=await window.pdfjsLib.getDocument({data:new Uint8Array(buf)}).promise;
+  var doc=await openPdfDoc(file);
   var total=doc.numPages;
   WEBOCR_CANCEL=false;
   WEBWORKER=await T.createWorker('ara',1,{
@@ -1877,7 +1903,7 @@ function viewAI(host,tool){
     if(!f){ fdiag('المنتقي رجع من غير ملف (الملف مش متاح للتطبيق).'); return; }
     var nm=String(f.name||''), sz=Math.round((f.size||0)/1024);
     var info=$('#finfo');
-    var tag='الإصدار '+arNum(appVersion())+' · الملف: '+nm+' · '+(sz>1024?arNum(Math.round(sz/1024))+' ميجا':arNum(sz)+' كيلو')+' · النوع: '+(f.type||'غير معروف')+(isApp()?' · تطبيق (جسر الملفات '+(androidBridge()&&androidBridge().readFileBase64?'متاح':'ناقص')+')':'');
+    var tag='الإصدار '+esc(appVersion())+' · الملف: '+nm+' · '+(sz>1024?arNum(Math.round(sz/1024))+' ميجا':arNum(sz)+' كيلو')+' · النوع: '+(f.type||'غير معروف')+(isApp()?' · تطبيق (جسر الملفات '+(androidBridge()&&androidBridge().readFileBase64?'متاح':'ناقص')+')':'');
     fdiag(tag+' · بيقرا…');
     if(info) info.textContent='جاري قراءة '+nm+'…';
     if(/\.doc$/i.test(nm) && !/\.docx$/i.test(nm)){
@@ -1907,13 +1933,14 @@ function viewAI(host,tool){
       var isPdfFile=/\.pdf$/i.test(nm)||/pdf/i.test(f.type);
       if(isPdfFile && (ocrReady()||webOcrReady())){
         var dd=$('#fdiag');
-        var pages=ocrPageCount();
+        var probe=isApp()?pdfProbe():{};
+        var pages=isApp()?((probe&&probe.ok)?probe.pages:ocrPageCount()):-1;
         var est=pages>0?Math.max(1,Math.round(pages*5/60)):0;
         var head=esc(tag)+' · الملف سكانر (مفيش نص مستخرج)';
         if(dd){
           dd.innerHTML=head+
             '<div class="small" style="margin-top:6px">'+(isApp()?ocrDiagLine():'المحرك: Tesseract.js في المتصفح · ملف اللغة: tjs/ara.traineddata')+'</div>'+
-            '<div class="small" id="ocrpages" style="margin-top:6px">'+(pages>0?('عدد الصفحات: '+arNum(pages)+' · المتوقع حوالي '+arNum(est)+' دقيقة.'):'عدد الصفحات مش معروف.')+
+            '<div class="small" id="ocrpages" style="margin-top:6px">'+pagesLine(probe,pages,est)+
             ' OCR بيشتغل على الجهاز من غير نت، صفحة صفحة، وتقدر توقفه في أي وقت.</div>'+
             '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="mini p" id="ocrgo">ابدأ الـOCR (عربي)</button>'+
             '<button class="mini" id="ocrcancel" style="display:none">وقّف</button></div>'+
