@@ -1336,11 +1336,19 @@ async function pdfText(file){
     var m=(e&&e.message)?e.message:String(e);
     reasons.push('pdf.js: '+m);
   }
+  if(!isApp()){
+    try{
+      var pr=await pdfiumText(file);
+      var pt=fixPdfText(String(pr.text||''));
+      if(pt.replace(/\s+/g,'').length) return {text:pt, pages:pr.pages||0, engine:'pdfium'};
+      reasons.push('PDFium: مفيش نص (سكانر)');
+    }catch(e4){ reasons.push('PDFium: '+((e4&&e4.message)||e4)); }
+  }
   throw new Error('مقدرتش أستخرج نص الـPDF — '+(reasons.join(' | ')||'سبب غير معروف'));
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.1';
+var APP_VER='3.2';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -1397,6 +1405,47 @@ function ocrPdf(){
   });
 }
 
+
+/* ---------------- PDFium (WASM) كاحتياطي للملفات اللي pdf.js بيرفضها ---------------- */
+var PDFIUM_LIB=null;
+async function loadPdfium(){
+  if(PDFIUM_LIB) return PDFIUM_LIB;
+  var mod=await import(new URL('pdfium/index.js',location.href).href);
+  PDFIUM_LIB=await mod.PDFiumLibrary.init({wasmUrl:new URL('pdfium/pdfium.wasm',location.href).href});
+  return PDFIUM_LIB;
+}
+async function pdfiumOpen(file,password){
+  var lib=await loadPdfium();
+  var buf=await readBytes(file);
+  return await lib.loadDocument(new Uint8Array(buf), password||undefined);
+}
+async function pdfiumText(file){
+  var doc=await pdfiumOpen(file);
+  try{
+    var out=[];
+    var n=doc.getPageCount();
+    for(var i=0;i<Math.min(n,120);i++){
+      var pg=doc.getPage(i);
+      try{ out.push(String(pg.getText()||'').trim()); }finally{ try{ pg.close(); }catch(e){} }
+    }
+    return {pages:n,text:out.join('\n\n')};
+  }finally{ try{ doc.destroy(); }catch(e){} }
+}
+async function pdfiumRenderPage(doc,i,targetWidth){
+  var pg=doc.getPage(i);
+  try{
+    var sz=pg.getOriginalSize();
+    var scale=targetWidth/Math.max(1,sz.originalWidth);
+    var img=await pg.render({scale:scale, colorSpace:'RGBA'});
+    var cv=document.createElement('canvas');
+    cv.width=img.width; cv.height=img.height;
+    var ctx=cv.getContext('2d');
+    var id=ctx.createImageData(img.width,img.height);
+    id.data.set(img.data);
+    ctx.putImageData(id,0,0);
+    return cv;
+  }finally{ try{ pg.close(); }catch(e){} }
+}
 
 /* ---------------- OCR في المتصفح (tesseract.js) للموقع ---------------- */
 var WEBOCR_CANCEL=false, WEBWORKER=null;
@@ -1481,8 +1530,16 @@ async function openPdfDoc(file,password){
 async function ocrWebPdf(file,onProg){
   var T=await loadTjs();
   var base=tjsBase();
-  var doc=await openPdfDoc(file);
-  var total=doc.numPages;
+  var doc=null, pdoc=null, total=0, renderer='pdfjs';
+  try{
+    doc=await openPdfDoc(file);
+    total=doc.numPages;
+  }catch(e){
+    renderer='pdfium';
+    pdoc=await pdfiumOpen(file);
+    total=pdoc.getPageCount();
+    if(!total) throw new Error('PDFium فتح الملف بس عدد الصفحات صفر');
+  }
   WEBOCR_CANCEL=false;
   WEBWORKER=await T.createWorker('ara',1,{
     workerPath: base+'worker.min.js',
@@ -1492,24 +1549,33 @@ async function ocrWebPdf(file,onProg){
     workerBlobURL:false
   });
   var all=[];
-  for(var i=1;i<=total;i++){
-    if(WEBOCR_CANCEL){ try{ await WEBWORKER.terminate(); }catch(e){} WEBWORKER=null; throw new Error('اتوقف بناءً على طلبك'); }
-    var page=await doc.getPage(i);
-    var vp1=page.getViewport({scale:1});
-    var vp=page.getViewport({scale:2000/Math.max(1,vp1.width)});
-    var cv=document.createElement('canvas');
-    cv.width=Math.round(vp.width); cv.height=Math.round(vp.height);
-    var ctx=cv.getContext('2d');
-    ctx.fillStyle='#ffffff'; ctx.fillRect(0,0,cv.width,cv.height);
-    await page.render({canvasContext:ctx,viewport:vp}).promise;
-    var r=await WEBWORKER.recognize(cv);
-    var t=(r&&r.data&&r.data.text)||'';
-    if(t.trim()) all.push(t.trim());
-    if(onProg) onProg(i,total,all.join('').length);
+  try{
+    for(var i=0;i<total;i++){
+      if(WEBOCR_CANCEL) throw new Error('اتوقف بناءً على طلبك');
+      var cv=null;
+      if(renderer==='pdfjs'){
+        var page=await doc.getPage(i+1);
+        var vp1=page.getViewport({scale:1});
+        var vp=page.getViewport({scale:2000/Math.max(1,vp1.width)});
+        cv=document.createElement('canvas');
+        cv.width=Math.round(vp.width); cv.height=Math.round(vp.height);
+        var ctx=cv.getContext('2d');
+        ctx.fillStyle='#ffffff'; ctx.fillRect(0,0,cv.width,cv.height);
+        await page.render({canvasContext:ctx,viewport:vp}).promise;
+      }else{
+        cv=await pdfiumRenderPage(pdoc,i,2000);
+      }
+      var r=await WEBWORKER.recognize(cv);
+      var t=(r&&r.data&&r.data.text)||'';
+      if(t.trim()) all.push(t.trim());
+      if(onProg) onProg(i+1,total,all.join('').length);
+    }
+  }finally{
+    try{ await WEBWORKER.terminate(); }catch(e){}
+    WEBWORKER=null;
+    if(pdoc){ try{ pdoc.destroy(); }catch(e){} }
   }
-  try{ await WEBWORKER.terminate(); }catch(e){}
-  WEBWORKER=null;
-  return {ok:true,pages:total,text:cleanOcr(all.join('\n\n'))};
+  return {ok:true,pages:total,renderer:renderer,text:cleanOcr(all.join('\n\n'))};
 }
 
 /* ---------------- AI (Gemini, user key) ---------------- */
