@@ -1074,10 +1074,51 @@ function loadScript(src){
     document.head.appendChild(s);
   });
 }
-async function pdfText(file){
+const PDFJS_B64='';
+const PDFW_B64='';
+var PDF_URLS={};
+function b64BlobUrl(b64,type){
+  if(!b64||b64.length<1000) return '';
+  var bin=atob(b64), n=bin.length, u=new Uint8Array(n);
+  for(var i=0;i<n;i++) u[i]=bin.charCodeAt(i);
+  return URL.createObjectURL(new Blob([u],{type:type}));
+}
+async function ensurePdfLib(){
+  if(window.pdfjsLib) return window.pdfjsLib;
+  try{
+    if(!PDF_URLS.main) PDF_URLS.main=b64BlobUrl(PDFJS_B64,'text/javascript');
+    if(PDF_URLS.main) await loadScript(PDF_URLS.main);
+    if(window.pdfjsLib){
+      if(!PDF_URLS.worker) PDF_URLS.worker=b64BlobUrl(PDFW_B64,'text/javascript');
+      if(PDF_URLS.worker) window.pdfjsLib.GlobalWorkerOptions.workerSrc=PDF_URLS.worker;
+      return window.pdfjsLib;
+    }
+  }catch(e){}
   await loadScript('https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js');
-  if(!window.pdfjsLib) throw new Error('NO_NET');
+  if(!window.pdfjsLib) throw new Error('مقدرتش أحمّل قارئ PDF — جرّب نت أو حوّل الملف لنص');
   window.pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  return window.pdfjsLib;
+}
+function fixPdfText(t){
+  var s=String(t||'');
+  // ملفات PDF كتير بترجّع حروف عربية بأشكال العرض وبترتيب بصري (معكوس)
+  if(!/[\uFB50-\uFDFF\uFE70-\uFEFF]/.test(s)) return s;
+  var a=s;
+  try{ a=s.normalize('NFKC'); }catch(e){}
+  var parts=a.split(/\s{2,}/), out=[];
+  for(var i=0;i<parts.length;i++){
+    var w=parts[i].replace(/\s+/g,'');
+    if(!w) continue;
+    if(!/[\u0621-\u064A]/.test(w)){ out.push(w); continue; }
+    var rev='';
+    for(var j=w.length-1;j>=0;j--) rev+=w[j];
+    out.push(rev);
+  }
+  out.reverse();
+  return out.join(' ');
+}
+async function pdfText(file){
+  await ensurePdfLib();
   const buf=await file.arrayBuffer();
   const doc=await window.pdfjsLib.getDocument({data:buf}).promise;
   const pages=Math.min(doc.numPages,80); const out=[];
@@ -1085,7 +1126,7 @@ async function pdfText(file){
     const p=await doc.getPage(i); const c=await p.getTextContent();
     out.push(c.items.map(x=>x.str).join(' '));
   }
-  return {text:out.join('\n\n'), pages:doc.numPages};
+  return {text:fixPdfText(out.join('\n\n')), pages:doc.numPages};
 }
 
 /* ---------------- AI (Gemini, user key) ---------------- */
@@ -1468,26 +1509,38 @@ function viewAI(host,tool){
    '<div class="frow">'+fh+'</div>'+
    '<div class="actions"><button class="btn" id="run">'+ic('spark')+' نفّذ</button>'+
    '<button class="btn ghost" id="clear">امسح</button>'+
-   '<label class="mini" style="margin-inline-start:auto;cursor:pointer">ارفع PDF أو Word أو نص<input type="file" id="file" accept=".pdf,.docx,.txt,.md,.csv,.rtf" hidden></label>'+
+   '<button type="button" class="mini" id="filebtn" style="margin-inline-start:auto;cursor:pointer">'+ic('upload')+' ارفع PDF أو Word أو نص</button>'+
+   '<input type="file" id="file" accept="application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,.pdf,.docx,.txt,.md,.csv,.rtf" style="display:none">'+
    '<span class="small" id="finfo"></span></div>'+
    '<div class="hint">'+ic('shield')+' النص بيتبعت لمفتاحك إنت بس. شيل الأسماء والبيانات الحساسة قبل الإرسال لو البحث لسه منشور.</div></div>'+
    '<div id="res"></div>';
 
   if(PRELOAD&&PRELOAD.tool===tool.id&&PRELOAD.text){ $('#tin').value=PRELOAD.text; PRELOAD={text:'',tool:''}; }
+  if($('#filebtn')) $('#filebtn').addEventListener('click',function(){ try{ $('#file').click(); }catch(e){ toast('مقدرتش أفتح منتقي الملفات'); } });
   $('#file').addEventListener('change',async function(ev){
     var f=ev.target.files&&ev.target.files[0]; if(!f) return;
-    var info=$('#finfo'); info.textContent='جاري قراءة '+f.name+'…';
+    var info=$('#finfo'); if(info) info.textContent='جاري قراءة '+f.name+'…';
+    var nm=String(f.name||'');
+    if(/\.doc$/i.test(nm) && !/\.docx$/i.test(nm)){
+      if(info) info.textContent='';
+      toast('ملفات Word القديمة (.doc) مش مدعومة — احفظها .docx أو PDF',4600);
+      ev.target.value=''; return;
+    }
+    if(f.size>30*1024*1024){ toast('الملف كبير ('+arNum(Math.round(f.size/1048576))+' ميجا) — ممكن ياخد وقت',4200); }
     try{
       var text='';
-      if(/\.pdf$/i.test(f.name)){
-        var r=await pdfText(f); text=r.text; info.textContent=f.name+' · '+r.pages+' صفحة';
-      } else if(/\.docx$/i.test(f.name)){
-        text=await docxText(f); info.textContent=f.name+' · '+arNum(text.split(/\s+/).filter(Boolean).length)+' كلمة';
+      if(/\.pdf$/i.test(nm)||/pdf/i.test(f.type)){
+        var r=await pdfText(f); text=r.text; if(info) info.textContent=nm+' · '+arNum(r.pages)+' صفحة';
+      } else if(/\.docx$/i.test(nm)||/wordprocessingml/.test(f.type)){
+        text=await docxText(f); if(info) info.textContent=nm+' · '+arNum(text.split(/\s+/).filter(Boolean).length)+' كلمة';
       } else {
-        text=await f.text(); info.textContent=f.name+' · '+arNum(text.split(/\s+/).filter(Boolean).length)+' كلمة';
+        text=await f.text(); if(info) info.textContent=nm+' · '+arNum(text.split(/\s+/).filter(Boolean).length)+' كلمة';
       }
+      if(!text || !text.trim()) throw new Error('الملف مفيهوش نص مقروء (يمكن يكون صور ممسوحة)');
       var ta=$('#tin'); ta.value=(ta.value?ta.value+'\n\n':'')+text;
-    }catch(e){ info.textContent=''; toast(errText(e)); }
+      toast('اتقرأ '+nm+' — '+arNum(text.split(/\s+/).filter(Boolean).length)+' كلمة');
+    }catch(e){ if(info) info.textContent=''; toast(errText(e),4600); }
+    ev.target.value='';
   });
   $('#clear').addEventListener('click',function(){ $('#tin').value=''; $('#res').innerHTML=''; });
   $('#run').addEventListener('click',async function(){
