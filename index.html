@@ -1340,7 +1340,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.0';
+var APP_VER='3.1';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -1436,28 +1436,47 @@ function cleanOcr(t){
 async function pdfPageCount(file){
   try{ var d=await openPdfDoc(file); return d.numPages; }catch(e){ return -1; }
 }
+var APK_URL=new URL('Bahith-AlZaki-latest.apk',location.href).href;
+var PDF_NEEDS_APP=false;
+function loadPdfLib(){
+  if(window.PDFLib) return Promise.resolve(window.PDFLib);
+  return new Promise(function(res,rej){
+    var sc=document.createElement('script');
+    sc.src=new URL('pdf-lib.min.js',location.href).href;
+    sc.onload=function(){ window.PDFLib?res(window.PDFLib):rej(new Error('pdf-lib مش متاح')); };
+    sc.onerror=function(){ rej(new Error('مقدرتش أحمّل pdf-lib')); };
+    document.head.appendChild(sc);
+  });
+}
+async function repairPdfBytes(data){
+  var L=await loadPdfLib();
+  var doc=await L.PDFDocument.load(data,{ignoreEncryption:true,throwOnInvalidObject:false,updateMetadata:false});
+  return await doc.save({useObjectStreams:false});
+}
 async function openPdfDoc(file,password){
   await ensurePdfLib();
   var buf=await readBytes(file);
   var data=new Uint8Array(buf);
+  var firstErr=null;
   try{
-    var opt={data:data};
+    var opt={data:data,stopAtErrors:false,disableAutoFetch:true,isEvalSupported:false};
     if(password) opt.password=password;
     return await window.pdfjsLib.getDocument(opt).promise;
-  }catch(e1){
-    if(e1 && (e1.name==='PasswordException' || /password/i.test(String(e1.message||'')))){
-      if(!password){
-        var pw=prompt('الملف محمي بكلمة سر. اكتبها لفتحه:');
-        if(pw) return await openPdfDoc(file,pw);
-      }
-      throw new Error('الملف محمي بكلمة سر ومفتوحش');
+  }catch(e1){ firstErr=e1; }
+  if(firstErr && (firstErr.name==='PasswordException' || /password/i.test(String(firstErr.message||'')))){
+    if(!password){
+      var pw=prompt('الملف محمي بكلمة سر. اكتبها لفتحه:');
+      if(pw) return await openPdfDoc(file,pw);
     }
-    try{
-      return await window.pdfjsLib.getDocument({data:data,stopAtErrors:false,isEvalSupported:false}).promise;
-    }catch(e2){
-      throw new Error('مقدرتش أقرا بنية الـPDF في المتصفح ('+((e1&&e1.message)||e1)+')');
-    }
+    throw new Error('الملف محمي بكلمة سر ومفتوحش');
   }
+  try{
+    var fixed=await repairPdfBytes(data);
+    var d2=await window.pdfjsLib.getDocument({data:fixed,stopAtErrors:false,disableAutoFetch:true}).promise;
+    if(d2 && d2.numPages>0) return d2;
+  }catch(e2){}
+  PDF_NEEDS_APP=true;
+  throw new Error('بنية الملف مكسورة ومقدرتش أصلّحها في المتصفح ('+((firstErr&&firstErr.message)||firstErr)+') — الملف ده بيتقرا في التطبيق بس');
 }
 async function ocrWebPdf(file,onProg){
   var T=await loadTjs();
@@ -1973,7 +1992,8 @@ function viewAI(host,tool){
               toast('اتقرأ بالـOCR — '+arNum(w2)+' كلمة. راجع النص قبل ما تستخدمه.',5200);
             }catch(e2){
               var m2=(e2&&e2.message)||String(e2);
-              fdiag(tag+' · OCR: '+m2);
+              var extra=PDF_NEEDS_APP?(' — نزّل نسخة الأندرويد من هنا: '+APK_URL):'';
+              fdiag(tag+' · OCR: '+m2+extra);
               toast('OCR: '+m2,5200);
               btn.disabled=false; btn.textContent='جرّب OCR تاني';
               if(cbtn) cbtn.style.display='none';
