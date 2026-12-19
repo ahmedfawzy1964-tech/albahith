@@ -1343,14 +1343,20 @@ function ocrReady(){
   var b=androidBridge();
   return !!(b && b.startOcr && androidUri());
 }
+function ocrPageCount(){
+  try{ var b=androidBridge(); return (b&&b.ocrPageCount)?(b.ocrPageCount(androidUri())||-1):-1; }catch(e){ return -1; }
+}
+function ocrCancel(){
+  try{ var b=androidBridge(); if(b&&b.cancelOcr) b.cancelOcr(); }catch(e){}
+}
 function ocrPdf(){
   return new Promise(function(res,rej){
     var b=androidBridge();
     if(!b||!b.startOcr) return rej(new Error('OCR مش متاح في النسخة دي'));
     var finished=false;
     window.__ocrProgress=function(i,n,extra){
-      var d=document.getElementById('fdiag');
-      if(d) d.textContent='OCR: صفحة '+arNum(i)+' من '+arNum(n)+(extra?(' · '+extra+' حرف'):'')+'…';
+      if(window.__ocrUI){ try{ window.__ocrUI(i,n,extra); }catch(e){} }
+      else{ var d=document.getElementById('fdiag'); if(d) d.textContent='OCR: صفحة '+arNum(i)+' من '+arNum(n); }
     };
     window.__ocrDone=function(b64s){
       if(finished) return; finished=true;
@@ -1361,7 +1367,7 @@ function ocrPdf(){
         if(j && j.ok) res(j); else rej(new Error((j&&j.error)||'فشل OCR'));
       }catch(e){ rej(e); }
     };
-    try{ b.startOcr(androidUri(),'ara+eng'); }catch(e){ rej(e); }
+    try{ b.startOcr(androidUri(),'ara'); }catch(e){ rej(e); }
   });
 }
 
@@ -1802,15 +1808,32 @@ function viewAI(host,tool){
     }catch(e){
       if(info) info.textContent='';
       var msg=(e&&e.message)?e.message:String(e);
-      var isPdfFile=/\\.pdf$/i.test(nm)||/pdf/i.test(f.type);
+      var isPdfFile=/\.pdf$/i.test(nm)||/pdf/i.test(f.type);
       if(isPdfFile && ocrReady()){
-        fdiag(tag+' · '+msg);
         var dd=$('#fdiag');
+        var pages=ocrPageCount();
+        var est=pages>0?Math.max(1,Math.round(pages*5/60)):0;
+        var head=esc(tag)+' · الملف سكانر (مفيش نص مستخرج)';
         if(dd){
-          dd.innerHTML=esc(tag+' · الملف سكانر (مفيش نص) — ')+'<div style="margin-top:6px"><button class="mini p" id="ocrgo">اقراه بالـOCR (عربي + إنجليزي)</button></div><div class="small" id="ocrnote" style="margin-top:6px">OCR بيشتغل على الجهاز من غير نت، صفحة صفحة، وممكن ياخد دقيقة أو أكتر حسب عدد الصفحات.</div>';
-          var btn=$('#ocrgo');
+          dd.innerHTML=head+
+            '<div class="small" style="margin-top:6px">'+(pages>0?('عدد الصفحات: '+arNum(pages)+' · المتوقع حوالي '+arNum(est)+' دقيقة.'):'عدد الصفحات مش معروف.')+
+            ' OCR بيشتغل على الجهاز من غير نت، صفحة صفحة، وتقدر توقفه في أي وقت.</div>'+
+            '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="mini p" id="ocrgo">ابدأ الـOCR (عربي)</button>'+
+            '<button class="mini" id="ocrcancel" style="display:none">وقّف</button></div>'+
+            '<div id="ocrwrap" style="display:none;margin-top:8px"><div style="height:8px;background:var(--ringtrack,#eee);border-radius:99px;overflow:hidden"><div id="ocrfill" style="height:100%;width:0%;background:#7C3AED;transition:width .3s"></div></div>'+
+            '<div class="small" id="ocrstat" style="margin-top:4px">بيجهّز…</div></div>';
+          var btn=$('#ocrgo'), cbtn=$('#ocrcancel'), wrap=$('#ocrwrap'), fill=$('#ocrfill'), stat=$('#ocrstat');
+          window.__ocrUI=function(i,n,extra){
+            if(wrap) wrap.style.display='';
+            var pct=n>0?Math.round(i*100/n):0;
+            if(fill) fill.style.width=pct+'%';
+            if(stat) stat.textContent='صفحة '+arNum(i)+' من '+arNum(n)+' ('+arNum(pct)+'٪)'+(extra?(' · '+arNum(extra)+' حرف'):'');
+          };
+          if(cbtn) cbtn.addEventListener('click',function(){ ocrCancel(); if(stat) stat.textContent='بيوقف…'; cbtn.disabled=true; });
           if(btn) btn.addEventListener('click',async function(){
             btn.disabled=true; btn.textContent='بيقرا…';
+            if(cbtn) cbtn.style.display='';
+            if(wrap) wrap.style.display='';
             try{
               var r2=await ocrPdf();
               var txt2=String(r2.text||'');
@@ -1821,13 +1844,15 @@ function viewAI(host,tool){
               if(info) info.textContent=nm+' · OCR · '+arNum(w2)+' كلمة';
               toast('اتقرأ بالـOCR — '+arNum(w2)+' كلمة. راجع النص قبل ما تستخدمه.',5200);
             }catch(e2){
-              fdiag(tag+' · OCR فشل: '+((e2&&e2.message)||e2));
-              toast('OCR فشل: '+((e2&&e2.message)||e2),5200);
+              var m2=(e2&&e2.message)||String(e2);
+              fdiag(tag+' · OCR: '+m2);
+              toast('OCR: '+m2,5200);
               btn.disabled=false; btn.textContent='جرّب OCR تاني';
+              if(cbtn) cbtn.style.display='none';
             }
           });
         }
-        toast('الملف سكانر — اضغط «اقراه بالـOCR»',5200);
+        toast('الملف سكانر — اضغط «ابدأ الـOCR»',5200);
         ev.target.value=''; return;
       }
       fdiag(tag+' · فشل: '+msg);
