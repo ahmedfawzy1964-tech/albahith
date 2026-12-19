@@ -664,7 +664,7 @@ function download(name,data,mime){
 
 /* ---------------- store ---------------- */
 const LSKEY='madad.v1';
-const DEFAULTS=()=>({settings:{theme:'light',key:'',model:'',cite:'APA'},thesis:null,lib:[],recent:[],refs:[]});
+const DEFAULTS=()=>({settings:{theme:'light',key:'',model:'',cite:'APA',gkey:''},thesis:null,lib:[],recent:[],refs:[]});
 let MEMSTORE=null, LSOK=true;
 function loadState(){
   try{
@@ -821,6 +821,41 @@ function fmtCite(e,style){
 const STYLES=['APA','MLA','CHICAGO','VANCOUVER','HARVARD','ISO690'];
 const STYLE_LABEL={APA:'APA 7',MLA:'MLA 9',CHICAGO:'Chicago',VANCOUVER:'Vancouver',HARVARD:'Harvard',ISO690:'ISO 690'};
 
+
+/* ---------------- BibTeX ---------------- */
+function bibKey(ref){
+  var a=(parseAuthors(ref.authors)[0]||{});
+  var last=String(a.last||'ref').toLowerCase().replace(/[^a-z\u0600-\u06FF0-9]/g,'');
+  var y=String(ref.year||'').replace(/\D/g,'');
+  var w=(norm(ref.title).split(' ').filter(function(x){return x.length>3})[0]||'').slice(0,5);
+  return (last||'ref')+(y||'')+(w||'');
+}
+function bibEscape(t){
+  return String(t==null?'':t).replace(/[{}]/g,'').replace(/\\/g,'').replace(/\s+/g,' ').trim();
+}
+function toBibtex(ref){
+  var type=(ref.type==='book')?'book':(ref.type==='chapter')?'incollection':(ref.type==='web')?'misc':'article';
+  var f=[];
+  var as=parseAuthors(ref.authors).map(function(a){ return bibEscape(a.last)+(a.first?', '+bibEscape(a.first):''); }).filter(Boolean);
+  if(as.length) f.push(['author',as.join(' and ')]);
+  if(ref.title) f.push(['title',bibEscape(ref.title)]);
+  if(type==='article'&&ref.container) f.push(['journal',bibEscape(ref.container)]);
+  if(type!=='article'&&ref.container) f.push(['booktitle',bibEscape(ref.container)]);
+  if(type!=='article'&&ref.publisher) f.push(['publisher',bibEscape(ref.publisher)]);
+  if(ref.year) f.push(['year',String(ref.year)]);
+  if(ref.vol) f.push(['volume',String(ref.vol)]);
+  if(ref.issue) f.push(['number',String(ref.issue)]);
+  if(ref.pages) f.push(['pages',String(ref.pages).replace(/\s*-\s*/,'--')]);
+  if(ref.doi) f.push(['doi',String(ref.doi).replace(/^https?:\/\/doi\.org\//,'')]);
+  if(ref.url) f.push(['url',String(ref.url)]);
+  var body=f.map(function(x){ return '  '+x[0]+' = {'+x[1]+'}' }).join(',\n');
+  return '@'+type+'{'+bibKey(ref)+',\n'+body+'\n}';
+}
+function bibAll(refs){
+  return '% مراجع مداد — '+(refs||[]).length+' مرجع\n% الترميز UTF-8. لو فيه عناوين عربية استخدم BibLaTeX مع biber.\n\n'+
+    (refs||[]).map(toBibtex).join('\n\n')+'\n';
+}
+
 /* ---------------- open sources ---------------- */
 async function getJSON(url,opt){
   const r=await fetch(url,opt||{});
@@ -888,6 +923,50 @@ async function searchSources(q,which){
   if(want.includes('doaj')) jobs.push(srcDoaj(q).catch(()=>[]));
   const res=await Promise.all(jobs);
   return res.flat();
+}
+
+
+/* ---------------- Google Drive ---------------- */
+function driveParse(link){
+  var u=String(link||'').trim();
+  var fol=u.match(/\/folders\/([A-Za-z0-9_-]{10,})/);
+  if(fol) return {id:fol[1],folder:true};
+  var m=u.match(/\/d\/([A-Za-z0-9_-]{10,})/) || u.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
+  if(!m) return null;
+  return {id:m[1],folder:false,doc:/docs\.google\.com\/document/.test(u)};
+}
+function driveKey(){ return (S.settings.gkey||'').trim(); }
+async function driveMeta(id){
+  var k=driveKey(); if(!k) throw new Error('NOGKEY');
+  return await getJSON('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?fields=id,name,mimeType,size&key='+encodeURIComponent(k));
+}
+async function driveList(id){
+  var k=driveKey(); if(!k) throw new Error('NOGKEY');
+  var q=encodeURIComponent("'"+id+"' in parents and trashed=false");
+  var j=await getJSON('https://www.googleapis.com/drive/v3/files?q='+q+'&fields=files(id,name,mimeType,size)&pageSize=60&key='+encodeURIComponent(k));
+  return (j.files||[]).filter(function(f){ return !/vnd\.google-apps\.(folder|form|script|shortcut)/.test(f.mimeType); });
+}
+async function driveFetch(id){
+  var k=driveKey(); if(!k) throw new Error('NOGKEY');
+  var meta=await driveMeta(id);
+  if(meta.mimeType==='application/vnd.google-apps.document'){
+    var r=await fetch('https://docs.google.com/document/d/'+encodeURIComponent(id)+'/export?format=txt');
+    if(!r.ok) throw new Error('المستند مش متاح للقراءة');
+    return {name:meta.name, text:await r.text()};
+  }
+  var r2=await fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?alt=media&key='+encodeURIComponent(k));
+  if(!r2.ok) throw new Error('الملف مش متاح');
+  return {name:meta.name, blob:await r2.blob(), mime:meta.mimeType};
+}
+async function docsPublicText(id){
+  var r=await fetch('https://docs.google.com/document/d/'+encodeURIComponent(id)+'/export?format=txt');
+  if(!r.ok) throw new Error('المستند مش متاح للعامة');
+  return await r.text();
+}
+async function blobToText(blob,name,mime){
+  var n=String(name||''), t=String(mime||'');
+  if(/\.pdf$/i.test(n)||/pdf/i.test(t)){ var r=await pdfText(blob); return r.text; }
+  return await blob.text();
 }
 
 /* ---------------- quran + hadith ---------------- */
@@ -1237,6 +1316,8 @@ const TOOLS=[
   ph:'الصق النص…',
   fields:[{k:'dir',label:'الاتجاه',type:'sel',opts:['عربي إلى إنجليزي','إنجليزي إلى عربي'],def:0}],
   prompt:function(t,f){return 'ترجم النص التالي ترجمة أكاديمية '+f.dir+'.\nحافظ على المصطلحات المتخصصة والأرقام وأسماء المراجع كما هي. بعد الترجمة اكتب «المصطلحات:» وجدول قصير بالمصطلح في اللغتين.\n\nالنص:\n"""\n'+t+'\n"""';}},
+ {id:'drive',name:'ملفاتي على درايف',short:'افتح مستند من درايف',group:'misc',icon:'upload',tint:'t-indigo',kind:'drive',key:false,
+  desc:'افتح ملف من Google Drive جوه المنصة: مستندات Google باللينك، أو أي ملف على درايف بمفتاح Google المجاني، أو اختَر ملف من جهازك.'},
  {id:'counter',name:'حاسبة الكلمات والصفحات',short:'كلمات · صفحات · وقت قراءة',group:'misc',icon:'calc',tint:'t-indigo',kind:'counter',key:false,
   desc:'تعد الكلمات والحروف وتقدّر عدد الصفحات ووقت القراءة.'}
 ];
@@ -1487,7 +1568,7 @@ function viewCite(host){
    STYLES.map(function(s){return '<option value="'+s+'"'+(s===S.settings.cite?' selected':'')+'>'+STYLE_LABEL[s]+'</option>'}).join('')+'</select></div></div>'+
    citeFields('c_')+
    '<div class="actions"><button class="btn" id="copyc">نسخ المرجع</button>'+
-   '<button class="btn ghost" id="addref">ضيف لقائمة المراجع</button>'+
+   '<button class="btn ghost" id="addref">ضيف لقائمة المراجع</button><button class="btn ghost" id="copybib">نسخ BibTeX</button>'+
    '<button class="btn ghost" id="wordc">Word</button></div>'+
    '<div class="hint">'+ic('shield')+' التنسيق تقريبي على قواعد النمط، وراجع دليل القسم لأنه بيفرق في التفاصيل (حالة الأحرف، الإيطاليك، ترتيب الأسماء).</div></div>'+
    '<div class="panel" style="margin-top:14px"><div class="reshead"><h3>المرجع جاهز</h3></div><div class="out" id="cout"></div></div>';
@@ -1498,6 +1579,10 @@ function viewCite(host){
   };
   $$('input,select',host).forEach(function(el){ el.addEventListener('input',upd); el.addEventListener('change',upd); });
   $('#copyc').addEventListener('click',function(){ copyText(fmtCite(readCite('c_'),S.settings.cite)); });
+  $('#copybib').addEventListener('click',function(){
+    var r=readCite('c_'); if(!r.title) return toast('اكتب عنوان المرجع');
+    copyText(toBibtex(r));
+  });
   $('#wordc').addEventListener('click',function(){ exportWord('مرجع', '<p>'+esc(fmtCite(readCite('c_'),S.settings.cite))+'</p>'); });
   $('#addref').addEventListener('click',function(){
     var ref=readCite('c_'); if(!ref.title) return toast('اكتب عنوان المرجع الأول');
@@ -1539,7 +1624,7 @@ function refCard(r,i,opts){
   return '<div class="res-item"><h4 style="font-weight:600">'+esc(fmtCite(r,S.settings.cite))+'</h4>'+
    '<div class="meta">'+st+(r.doi?' <span class="mono">'+esc(r.doi)+'</span>':'')+'</div>'+
    '<div class="acts">'+(r.doi?'<a class="mini" href="https://doi.org/'+esc(r.doi)+'" target="_blank" rel="noopener">DOI</a>':'')+
-   '<button class="mini" data-v="'+i+'">تحقق</button>'+
+   '<button class="mini" data-b="'+i+'">BibTeX</button>'+'<button class="mini" data-v="'+i+'">تحقق</button>'+
    '<button class="mini" data-m="'+i+'">أكدته بنفسي</button>'+
    '<button class="mini" data-d="'+i+'">احذف</button></div></div>';
 }
@@ -1548,7 +1633,7 @@ function viewReflist(host){
    '<div class="panel"><div class="rowline"><b style="font-size:13px">قائمة المراجع ('+arNum((S.refs||[]).length)+')</b>'+
    '<select class="sel" id="rstyle" style="width:auto;margin-inline-start:auto">'+
    STYLES.map(function(s){return '<option value="'+s+'"'+(s===S.settings.cite?' selected':'')+'>'+STYLE_LABEL[s]+'</option>'}).join('')+'</select>'+
-   '<button class="mini" id="copyall">نسخ الكل</button><button class="mini" id="wordall">Word</button></div>'+
+   '<button class="mini" id="copyall">نسخ الكل</button><button class="mini" id="wordall">Word</button><button class="mini" id="biball">نزّل .bib</button></div>'+
    '<div id="rlist" style="margin-top:12px"></div></div>'+
    '<details class="acc"><summary>ضيف مرجع جديد</summary><div style="padding-top:10px">'+
    '<div class="frow"><div class="fld"><label>المؤلفون</label><input class="inp" id="n_authors" placeholder="اللقب، الاسم؛ اللقب، الاسم"></div>'+
@@ -1567,6 +1652,10 @@ function viewReflist(host){
   $('#copyall').addEventListener('click',function(){
     copyText((S.refs||[]).map(function(r){return fmtCite(r,S.settings.cite)}).join('\n'));
   });
+  $('#biball').addEventListener('click',function(){
+    if(!(S.refs||[]).length) return toast('مفيش مراجع');
+    download('مراجع-مداد.bib', bibAll(S.refs), 'application/x-bibtex;charset=utf-8');
+  });
   $('#wordall').addEventListener('click',function(){
     exportWord('قائمة المراجع','<h1>قائمة المراجع</h1><ol>'+(S.refs||[]).map(function(r){return '<li>'+esc(fmtCite(r,S.settings.cite))+'</li>'}).join('')+'</ol>');
   });
@@ -1580,8 +1669,9 @@ function viewReflist(host){
     toast(ref.status==='verified'?'المرجع موجود ومتحقق':'مالقيتوش في المصادر المفتوحة، محتاج تأكيد');
   });
   $('#rlist').addEventListener('click',async function(ev){
-    var b=ev.target.closest('[data-v],[data-m],[data-d]'); if(!b) return;
-    var i=+(b.getAttribute('data-v')||b.getAttribute('data-m')||b.getAttribute('data-d'));
+    var b=ev.target.closest('[data-v],[data-m],[data-d],[data-b]'); if(!b) return;
+    var i=+(b.getAttribute('data-v')||b.getAttribute('data-m')||b.getAttribute('data-d')||b.getAttribute('data-b'));
+    if(b.hasAttribute('data-b')){ copyText(toBibtex(S.refs[i])); return; }
     if(b.hasAttribute('data-d')){ S.refs.splice(i,1); save(); draw(); return; }
     if(b.hasAttribute('data-m')){ S.refs[i].status='manual'; save(); draw(); toast('اتعلّم كتأكيد يدوي'); return; }
     toast('بيدوّر…'); await verifyRef(S.refs[i]); draw();
@@ -1612,6 +1702,90 @@ function viewBatch(host){
   $('#conv').addEventListener('click',conv);
   $('#copyb').addEventListener('click',function(){ copyText(window.__batch||''); });
   $('#wordb').addEventListener('click',function(){ exportWord('مراجع', $('#bout').innerHTML); });
+}
+
+
+/* ---------------- drive view ---------------- */
+function driveShow(name,text){
+  var out=$('#dout'); if(!out) return;
+  var words=text?text.split(/\s+/).filter(Boolean).length:0;
+  out.innerHTML='<div class="panel"><div class="reshead"><h3>'+esc(name||'ملف')+'</h3><div class="mini no-print">'+
+   '<button class="mini" id="dsum">لخّص</button><button class="mini" id="dcopy">نسخ النص</button><button class="mini" id="dlib">مكتبتي</button></div></div>'+
+   '<div class="small" style="margin-bottom:8px">'+arNum(words)+' كلمة</div>'+
+   '<textarea class="ta" id="dtext" style="min-height:240px">'+esc(text||'')+'</textarea></div>';
+  $('#dsum').addEventListener('click',function(){
+    PRELOAD={text:$('#dtext').value,tool:'summarize'}; location.hash='#/tool/summarize';
+  });
+  $('#dcopy').addEventListener('click',function(){ copyText($('#dtext').value); });
+  $('#dlib').addEventListener('click',function(){ libAdd({kind:'note',title:name||'ملف من درايف',text:$('#dtext').value}); });
+}
+function driveErr(e){
+  var m=e&&e.message||'';
+  if(m==='NOGKEY') return 'الملف ده محتاج مفتاح Google. ضيفه من الإعدادات، أو استخدم مستند Google متشارك باللينك.';
+  if(m==='NO_NET') return 'محتاج نت للخطوة دي.';
+  return m||'مقدرتش أفتح الملف';
+}
+function viewDrive(host){
+  host.innerHTML=toolHead(TOOLMAP.drive)+
+   '<div class="panel">'+
+   '<div class="frow"><div class="fld wide"><label>رابط ملف أو فولدر على درايف</label>'+
+   '<input class="inp" id="dlink" placeholder="https://drive.google.com/file/d/… أو /document/d/… أو /folders/…"></div></div>'+
+   '<div class="actions"><button class="btn" id="dgo">'+ic('link')+' افتح</button>'+
+   '<label class="mini" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px">اختَر ملف من جهازك أو درايف<input type="file" id="dfile" accept=".pdf,.txt,.md,.csv" hidden></label>'+
+   '<span class="small" id="dinfo"></span></div>'+
+   '<div class="hint">'+ic('shield')+' مستندات Google بتتقرا من اللينك لو متشاركة «أي حد عنده اللينك». أي ملف تاني محتاج مفتاح Google من الإعدادات. وعلى الموبايل «اختَر ملف» بيفتح درايف جوه منتقي الملفات.</div>'+
+   '</div><div id="dout"></div>';
+
+  $('#dgo').addEventListener('click',async function(){
+    var link=$('#dlink').value.trim(); if(!link) return toast('الصق لينك درايف');
+    var p=driveParse(link); if(!p) return toast('اللينك مش لينك درايف مفهوم');
+    var btn=this; btn.disabled=true; var old=btn.innerHTML; btn.innerHTML='<span class="spin"></span> بيفتح…';
+    var out=$('#dout');
+    try{
+      if(p.folder){
+        var files=await driveList(p.id);
+        if(!files.length){ out.innerHTML='<div class="empty">'+ic('book')+'<div>مفيش ملفات ظاهرة في الفولدر ده.</div></div>'; }
+        else{
+          out.innerHTML='<div class="sect-head"><h2>'+arNum(files.length)+' ملف</h2><span class="small">اختار ملف</span></div>'+
+            files.map(function(f,i){ return '<div class="res-item"><h4>'+esc(f.name)+'</h4><div class="meta">'+esc(f.mimeType||'')+(f.size?' · '+arNum(Math.round(f.size/1024))+' كيلوبايت':'')+'</div>'+
+            '<div class="acts"><button class="mini p" data-f="'+i+'">افتح</button></div></div>'; }).join('');
+          out.onclick=async function(ev){
+            var b=ev.target.closest('[data-f]'); if(!b) return;
+            var f=files[+b.getAttribute('data-f')];
+            b.disabled=true; b.textContent='بيفتح…';
+            try{
+              var r=await driveFetch(f.id);
+              var txt=r.text!=null?r.text:await blobToText(r.blob,r.name,r.mime);
+              driveShow(r.name||f.name,txt);
+            }catch(e){ toast(driveErr(e),4200); b.disabled=false; b.textContent='افتح'; }
+          };
+        }
+      } else {
+        var txt=null,name=null;
+        if(p.doc){
+          try{ txt=await docsPublicText(p.id); name='مستند Google'; }catch(e){ txt=null; }
+        }
+        if(txt==null){
+          var r=await driveFetch(p.id);
+          name=r.name; txt=r.text!=null?r.text:await blobToText(r.blob,r.name,r.mime);
+        }
+        driveShow(name,txt);
+        recent('drive','فتح من درايف',name||link,'#/tool/drive');
+      }
+    }catch(e){ out.innerHTML='<div class="empty">'+esc(driveErr(e))+'</div>'; }
+    btn.disabled=false; btn.innerHTML=old;
+  });
+
+  $('#dfile').addEventListener('change',async function(ev){
+    var f=ev.target.files&&ev.target.files[0]; if(!f) return;
+    var info=$('#dinfo'); info.textContent='بيقرا '+f.name+'…';
+    try{
+      var txt=await blobToText(f,f.name,f.type);
+      driveShow(f.name,txt);
+      info.textContent='';
+      recent('drive','ملف من الجهاز',f.name,'#/tool/drive');
+    }catch(e){ info.textContent=''; toast(driveErr(e),4200); }
+  });
 }
 
 /* ---------------- counter ---------------- */
@@ -2037,6 +2211,12 @@ function viewSettings(host){
    '<div class="small">بتشمل بيانات الرسالة والمراجع ومكتبتك والإعدادات. سجّلها قبل أي تحديث.</div>'+
    '<div class="actions"><button class="btn ghost" id="bk">نزّل نسخة</button><label class="btn ghost" style="cursor:pointer">استرجع نسخة<input type="file" id="rs" accept=".json" hidden></label>'+
    '<button class="btn ghost" id="wipe" style="color:#DC2626">امسح كل البيانات</button></div></div>'+
+   '<div class="panel"><h3 style="font-size:13.5px;font-weight:800;margin-bottom:10px">مفتاح Google (اختياري · لملفات درايف)</h3>'+
+   '<div class="small" style="line-height:1.9;margin-bottom:10px">بيفتح ملفات PDF وWord اللي على درايف لو متشاركة «أي حد عنده اللينك»، وكمان بيعرض محتويات فولدر متشارك. مجاني ومش محتاج بطاقة ولا اشتراك.</div>'+
+   '<div class="frow"><div class="fld wide"><label>Google API key</label><input class="inp" id="gk" value="'+esc(m.gkey||'')+'" placeholder="AIza…" autocomplete="off"></div></div>'+
+   '<div class="actions"><button class="btn" id="savegk">حفظ مفتاح Google</button>'+
+   '<a class="btn ghost" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">افتح Google Cloud</a></div>'+
+   '<div class="hint">'+ic('shield')+' الخطوات: مشروع جديد ← APIs & Services ← Library ← ابحث Google Drive API ← Enable ← Credentials ← Create credentials ← API key ← انسخه والصقه هنا.</div></div>'+
    '<div class="panel"><h3 style="font-size:13.5px;font-weight:800;margin-bottom:8px">الخصوصية وحدود النسخة المجانية</h3>'+
    '<div class="small" style="line-height:2">• الأدوات الذكية بتبعت النص لمفتاحك على Gemini، وشروط المفتاح المجاني إنك ما تبعتش بيانات حساسة (أبحاث لسه منشورة، بيانات طلبة، أسماء أشخاص).<br>'+
    '• مفيش سيرفر لمداد: مفيش حساب ولا رفع ملفات. كل حاجة في متصفحك.<br>'+
@@ -2066,6 +2246,9 @@ function viewSettings(host){
     try{ var r=await ai('اكتب كلمة واحدة: تم',{max:20}); toast('المفتاح شغال: '+clip(r,20)); }
     catch(e){ toast(errText(e),4200); }
     this.disabled=false; this.textContent='اختبار';
+  });
+  $('#savegk').addEventListener('click',function(){
+    S.settings.gkey=$('#gk').value.trim(); save(); toast(S.settings.gkey?'اتحفظ مفتاح Google':'اتمسح مفتاح Google');
   });
   $('#thm').addEventListener('change',function(){ S.settings.theme=this.value; save(); applyTheme(); });
   $('#cit').addEventListener('change',function(){ S.settings.cite=this.value; if(S.thesis)S.thesis.meta.cite=this.value; save(); });
@@ -2110,6 +2293,7 @@ function viewTool(host,id){
   else if(t.kind==='reflist') viewReflist(host);
   else if(t.kind==='batch') viewBatch(host);
   else if(t.kind==='counter') viewCounter(host);
+  else if(t.kind==='drive') viewDrive(host);
 }
 function updateKeyChip(){
   var c=$('#keychip'), t=$('#keystate');
