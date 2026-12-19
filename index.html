@@ -664,7 +664,7 @@ function download(name,data,mime){
 
 /* ---------------- store ---------------- */
 const LSKEY='madad.v1';
-const DEFAULTS=()=>({settings:{theme:'light',key:'',model:'',cite:'APA',gkey:''},thesis:null,lib:[],recent:[],refs:[]});
+const DEFAULTS=()=>({settings:{theme:'light',key:'',model:'',cite:'APA'},thesis:null,lib:[],recent:[],refs:[]});
 let MEMSTORE=null, LSOK=true;
 function loadState(){
   try{
@@ -926,46 +926,39 @@ async function searchSources(q,which){
 }
 
 
-/* ---------------- Google Drive ---------------- */
-function driveParse(link){
-  var u=String(link||'').trim();
-  var fol=u.match(/\/folders\/([A-Za-z0-9_-]{10,})/);
-  if(fol) return {id:fol[1],folder:true};
-  var m=u.match(/\/d\/([A-Za-z0-9_-]{10,})/) || u.match(/[?&]id=([A-Za-z0-9_-]{10,})/);
-  if(!m) return null;
-  return {id:m[1],folder:false,doc:/docs\.google\.com\/document/.test(u)};
-}
-function driveKey(){ return (S.settings.gkey||'').trim(); }
-async function driveMeta(id){
-  var k=driveKey(); if(!k) throw new Error('NOGKEY');
-  return await getJSON('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?fields=id,name,mimeType,size&key='+encodeURIComponent(k));
-}
-async function driveList(id){
-  var k=driveKey(); if(!k) throw new Error('NOGKEY');
-  var q=encodeURIComponent("'"+id+"' in parents and trashed=false");
-  var j=await getJSON('https://www.googleapis.com/drive/v3/files?q='+q+'&fields=files(id,name,mimeType,size)&pageSize=60&key='+encodeURIComponent(k));
-  return (j.files||[]).filter(function(f){ return !/vnd\.google-apps\.(folder|form|script|shortcut)/.test(f.mimeType); });
-}
-async function driveFetch(id){
-  var k=driveKey(); if(!k) throw new Error('NOGKEY');
-  var meta=await driveMeta(id);
-  if(meta.mimeType==='application/vnd.google-apps.document'){
-    var r=await fetch('https://docs.google.com/document/d/'+encodeURIComponent(id)+'/export?format=txt');
-    if(!r.ok) throw new Error('المستند مش متاح للقراءة');
-    return {name:meta.name, text:await r.text()};
+async function unzipEntry(buf,name){
+  var dv=new DataView(buf), i, eocd=-1;
+  for(i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-65558);i--){ if(dv.getUint32(i,true)===0x06054b50){ eocd=i; break; } }
+  if(eocd<0) throw new Error('الملف مش ملف Word صالح');
+  var count=dv.getUint16(eocd+10,true), p=dv.getUint32(eocd+16,true), k;
+  for(k=0;k<count;k++){
+    if(dv.getUint32(p,true)!==0x02014b50) break;
+    var method=dv.getUint16(p+10,true), csize=dv.getUint32(p+20,true);
+    var nlen=dv.getUint16(p+28,true), elen=dv.getUint16(p+30,true), clen=dv.getUint16(p+32,true);
+    var lho=dv.getUint32(p+42,true);
+    var fname=new TextDecoder().decode(new Uint8Array(buf,p+46,nlen));
+    if(fname===name){
+      var lnlen=dv.getUint16(lho+26,true), lelen=dv.getUint16(lho+28,true);
+      var data=new Uint8Array(buf,lho+30+lnlen+lelen,csize);
+      if(method===0) return data;
+      if(typeof DecompressionStream==='undefined') throw new Error('جهازك مش بيدعم فك ضغط Word، حوّل الملف لPDF');
+      var st=new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+      return new Uint8Array(await new Response(st).arrayBuffer());
+    }
+    p+=46+nlen+elen+clen;
   }
-  var r2=await fetch('https://www.googleapis.com/drive/v3/files/'+encodeURIComponent(id)+'?alt=media&key='+encodeURIComponent(k));
-  if(!r2.ok) throw new Error('الملف مش متاح');
-  return {name:meta.name, blob:await r2.blob(), mime:meta.mimeType};
+  throw new Error('مفيش نص في الملف ده');
 }
-async function docsPublicText(id){
-  var r=await fetch('https://docs.google.com/document/d/'+encodeURIComponent(id)+'/export?format=txt');
-  if(!r.ok) throw new Error('المستند مش متاح للعامة');
-  return await r.text();
+async function docxText(blob){
+  var xml=new TextDecoder('utf-8').decode(await unzipEntry(await blob.arrayBuffer(),'word/document.xml'));
+  var t=xml.replace(/<w:tab[^>]*\/>/g,'\t').replace(/<w:br[^>]*\/>/g,'\n').replace(/<\/w:p>/g,'\n');
+  t=t.replace(/<[^>]+>/g,'').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&amp;/g,'&');
+  return t.replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').trim();
 }
 async function blobToText(blob,name,mime){
   var n=String(name||''), t=String(mime||'');
   if(/\.pdf$/i.test(n)||/pdf/i.test(t)){ var r=await pdfText(blob); return r.text; }
+  if(/\.docx$/i.test(n)||/wordprocessingml/.test(t)){ return await docxText(blob); }
   return await blob.text();
 }
 
@@ -1316,8 +1309,6 @@ const TOOLS=[
   ph:'الصق النص…',
   fields:[{k:'dir',label:'الاتجاه',type:'sel',opts:['عربي إلى إنجليزي','إنجليزي إلى عربي'],def:0}],
   prompt:function(t,f){return 'ترجم النص التالي ترجمة أكاديمية '+f.dir+'.\nحافظ على المصطلحات المتخصصة والأرقام وأسماء المراجع كما هي. بعد الترجمة اكتب «المصطلحات:» وجدول قصير بالمصطلح في اللغتين.\n\nالنص:\n"""\n'+t+'\n"""';}},
- {id:'drive',name:'ملفاتي على درايف',short:'افتح مستند من درايف',group:'misc',icon:'upload',tint:'t-indigo',kind:'drive',key:false,
-  desc:'افتح ملف من Google Drive جوه المنصة: مستندات Google باللينك، أو أي ملف على درايف بمفتاح Google المجاني، أو اختَر ملف من جهازك.'},
  {id:'counter',name:'حاسبة الكلمات والصفحات',short:'كلمات · صفحات · وقت قراءة',group:'misc',icon:'calc',tint:'t-indigo',kind:'counter',key:false,
   desc:'تعد الكلمات والحروف وتقدّر عدد الصفحات ووقت القراءة.'}
 ];
@@ -1396,7 +1387,7 @@ function viewAI(host,tool){
    '<div class="frow">'+fh+'</div>'+
    '<div class="actions"><button class="btn" id="run">'+ic('spark')+' نفّذ</button>'+
    '<button class="btn ghost" id="clear">امسح</button>'+
-   '<label class="mini" style="margin-inline-start:auto;cursor:pointer">ارفع PDF أو نص<input type="file" id="file" accept=".pdf,.txt,.md,.csv,.rtf" hidden></label>'+
+   '<label class="mini" style="margin-inline-start:auto;cursor:pointer">ارفع PDF أو Word أو نص<input type="file" id="file" accept=".pdf,.docx,.txt,.md,.csv,.rtf" hidden></label>'+
    '<span class="small" id="finfo"></span></div>'+
    '<div class="hint">'+ic('shield')+' النص بيتبعت لمفتاحك إنت بس. شيل الأسماء والبيانات الحساسة قبل الإرسال لو البحث لسه منشور.</div></div>'+
    '<div id="res"></div>';
@@ -1409,6 +1400,8 @@ function viewAI(host,tool){
       var text='';
       if(/\.pdf$/i.test(f.name)){
         var r=await pdfText(f); text=r.text; info.textContent=f.name+' · '+r.pages+' صفحة';
+      } else if(/\.docx$/i.test(f.name)){
+        text=await docxText(f); info.textContent=f.name+' · '+arNum(text.split(/\s+/).filter(Boolean).length)+' كلمة';
       } else {
         text=await f.text(); info.textContent=f.name+' · '+arNum(text.split(/\s+/).filter(Boolean).length)+' كلمة';
       }
@@ -1704,89 +1697,6 @@ function viewBatch(host){
   $('#wordb').addEventListener('click',function(){ exportWord('مراجع', $('#bout').innerHTML); });
 }
 
-
-/* ---------------- drive view ---------------- */
-function driveShow(name,text){
-  var out=$('#dout'); if(!out) return;
-  var words=text?text.split(/\s+/).filter(Boolean).length:0;
-  out.innerHTML='<div class="panel"><div class="reshead"><h3>'+esc(name||'ملف')+'</h3><div class="mini no-print">'+
-   '<button class="mini" id="dsum">لخّص</button><button class="mini" id="dcopy">نسخ النص</button><button class="mini" id="dlib">مكتبتي</button></div></div>'+
-   '<div class="small" style="margin-bottom:8px">'+arNum(words)+' كلمة</div>'+
-   '<textarea class="ta" id="dtext" style="min-height:240px">'+esc(text||'')+'</textarea></div>';
-  $('#dsum').addEventListener('click',function(){
-    PRELOAD={text:$('#dtext').value,tool:'summarize'}; location.hash='#/tool/summarize';
-  });
-  $('#dcopy').addEventListener('click',function(){ copyText($('#dtext').value); });
-  $('#dlib').addEventListener('click',function(){ libAdd({kind:'note',title:name||'ملف من درايف',text:$('#dtext').value}); });
-}
-function driveErr(e){
-  var m=e&&e.message||'';
-  if(m==='NOGKEY') return 'الملف ده محتاج مفتاح Google. ضيفه من الإعدادات، أو استخدم مستند Google متشارك باللينك.';
-  if(m==='NO_NET') return 'محتاج نت للخطوة دي.';
-  return m||'مقدرتش أفتح الملف';
-}
-function viewDrive(host){
-  host.innerHTML=toolHead(TOOLMAP.drive)+
-   '<div class="panel">'+
-   '<div class="frow"><div class="fld wide"><label>رابط ملف أو فولدر على درايف</label>'+
-   '<input class="inp" id="dlink" placeholder="https://drive.google.com/file/d/… أو /document/d/… أو /folders/…"></div></div>'+
-   '<div class="actions"><button class="btn" id="dgo">'+ic('link')+' افتح</button>'+
-   '<label class="mini" style="cursor:pointer;display:inline-flex;align-items:center;gap:6px">اختَر ملف من جهازك أو درايف<input type="file" id="dfile" accept=".pdf,.txt,.md,.csv" hidden></label>'+
-   '<span class="small" id="dinfo"></span></div>'+
-   '<div class="hint">'+ic('shield')+' مستندات Google بتتقرا من اللينك لو متشاركة «أي حد عنده اللينك». أي ملف تاني محتاج مفتاح Google من الإعدادات. وعلى الموبايل «اختَر ملف» بيفتح درايف جوه منتقي الملفات.</div>'+
-   '</div><div id="dout"></div>';
-
-  $('#dgo').addEventListener('click',async function(){
-    var link=$('#dlink').value.trim(); if(!link) return toast('الصق لينك درايف');
-    var p=driveParse(link); if(!p) return toast('اللينك مش لينك درايف مفهوم');
-    var btn=this; btn.disabled=true; var old=btn.innerHTML; btn.innerHTML='<span class="spin"></span> بيفتح…';
-    var out=$('#dout');
-    try{
-      if(p.folder){
-        var files=await driveList(p.id);
-        if(!files.length){ out.innerHTML='<div class="empty">'+ic('book')+'<div>مفيش ملفات ظاهرة في الفولدر ده.</div></div>'; }
-        else{
-          out.innerHTML='<div class="sect-head"><h2>'+arNum(files.length)+' ملف</h2><span class="small">اختار ملف</span></div>'+
-            files.map(function(f,i){ return '<div class="res-item"><h4>'+esc(f.name)+'</h4><div class="meta">'+esc(f.mimeType||'')+(f.size?' · '+arNum(Math.round(f.size/1024))+' كيلوبايت':'')+'</div>'+
-            '<div class="acts"><button class="mini p" data-f="'+i+'">افتح</button></div></div>'; }).join('');
-          out.onclick=async function(ev){
-            var b=ev.target.closest('[data-f]'); if(!b) return;
-            var f=files[+b.getAttribute('data-f')];
-            b.disabled=true; b.textContent='بيفتح…';
-            try{
-              var r=await driveFetch(f.id);
-              var txt=r.text!=null?r.text:await blobToText(r.blob,r.name,r.mime);
-              driveShow(r.name||f.name,txt);
-            }catch(e){ toast(driveErr(e),4200); b.disabled=false; b.textContent='افتح'; }
-          };
-        }
-      } else {
-        var txt=null,name=null;
-        if(p.doc){
-          try{ txt=await docsPublicText(p.id); name='مستند Google'; }catch(e){ txt=null; }
-        }
-        if(txt==null){
-          var r=await driveFetch(p.id);
-          name=r.name; txt=r.text!=null?r.text:await blobToText(r.blob,r.name,r.mime);
-        }
-        driveShow(name,txt);
-        recent('drive','فتح من درايف',name||link,'#/tool/drive');
-      }
-    }catch(e){ out.innerHTML='<div class="empty">'+esc(driveErr(e))+'</div>'; }
-    btn.disabled=false; btn.innerHTML=old;
-  });
-
-  $('#dfile').addEventListener('change',async function(ev){
-    var f=ev.target.files&&ev.target.files[0]; if(!f) return;
-    var info=$('#dinfo'); info.textContent='بيقرا '+f.name+'…';
-    try{
-      var txt=await blobToText(f,f.name,f.type);
-      driveShow(f.name,txt);
-      info.textContent='';
-      recent('drive','ملف من الجهاز',f.name,'#/tool/drive');
-    }catch(e){ info.textContent=''; toast(driveErr(e),4200); }
-  });
-}
 
 /* ---------------- counter ---------------- */
 function viewCounter(host){
@@ -2211,12 +2121,6 @@ function viewSettings(host){
    '<div class="small">بتشمل بيانات الرسالة والمراجع ومكتبتك والإعدادات. سجّلها قبل أي تحديث.</div>'+
    '<div class="actions"><button class="btn ghost" id="bk">نزّل نسخة</button><label class="btn ghost" style="cursor:pointer">استرجع نسخة<input type="file" id="rs" accept=".json" hidden></label>'+
    '<button class="btn ghost" id="wipe" style="color:#DC2626">امسح كل البيانات</button></div></div>'+
-   '<div class="panel"><h3 style="font-size:13.5px;font-weight:800;margin-bottom:10px">مفتاح Google (اختياري · لملفات درايف)</h3>'+
-   '<div class="small" style="line-height:1.9;margin-bottom:10px">بيفتح ملفات PDF وWord اللي على درايف لو متشاركة «أي حد عنده اللينك»، وكمان بيعرض محتويات فولدر متشارك. مجاني ومش محتاج بطاقة ولا اشتراك.</div>'+
-   '<div class="frow"><div class="fld wide"><label>Google API key</label><input class="inp" id="gk" value="'+esc(m.gkey||'')+'" placeholder="AIza…" autocomplete="off"></div></div>'+
-   '<div class="actions"><button class="btn" id="savegk">حفظ مفتاح Google</button>'+
-   '<a class="btn ghost" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">افتح Google Cloud</a></div>'+
-   '<div class="hint">'+ic('shield')+' الخطوات: مشروع جديد ← APIs & Services ← Library ← ابحث Google Drive API ← Enable ← Credentials ← Create credentials ← API key ← انسخه والصقه هنا.</div></div>'+
    '<div class="panel"><h3 style="font-size:13.5px;font-weight:800;margin-bottom:8px">الخصوصية وحدود النسخة المجانية</h3>'+
    '<div class="small" style="line-height:2">• الأدوات الذكية بتبعت النص لمفتاحك على Gemini، وشروط المفتاح المجاني إنك ما تبعتش بيانات حساسة (أبحاث لسه منشورة، بيانات طلبة، أسماء أشخاص).<br>'+
    '• مفيش سيرفر لالباحث الذكي: مفيش حساب ولا رفع ملفات. كل حاجة في متصفحك.<br>'+
@@ -2246,9 +2150,6 @@ function viewSettings(host){
     try{ var r=await ai('اكتب كلمة واحدة: تم',{max:20}); toast('المفتاح شغال: '+clip(r,20)); }
     catch(e){ toast(errText(e),4200); }
     this.disabled=false; this.textContent='اختبار';
-  });
-  $('#savegk').addEventListener('click',function(){
-    S.settings.gkey=$('#gk').value.trim(); save(); toast(S.settings.gkey?'اتحفظ مفتاح Google':'اتمسح مفتاح Google');
   });
   $('#thm').addEventListener('change',function(){ S.settings.theme=this.value; save(); applyTheme(); });
   $('#cit').addEventListener('change',function(){ S.settings.cite=this.value; if(S.thesis)S.thesis.meta.cite=this.value; save(); });
@@ -2293,7 +2194,6 @@ function viewTool(host,id){
   else if(t.kind==='reflist') viewReflist(host);
   else if(t.kind==='batch') viewBatch(host);
   else if(t.kind==='counter') viewCounter(host);
-  else if(t.kind==='drive') viewDrive(host);
 }
 function updateKeyChip(){
   var c=$('#keychip'), t=$('#keystate');
