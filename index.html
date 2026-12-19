@@ -1406,7 +1406,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.4';
+var APP_VER='3.5';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -1593,7 +1593,7 @@ async function openPdfAny(file,password){
     return null;
   };
   for(var i=0;i<cands.length;i++){
-    try{ var d1=await tryPdfJs(cands[i].bytes); if(d1) return {kind:'pdfjs',doc:d1,bytes:cands[i].bytes,truncated:truncated,tag:cands[i].tag}; }
+    try{ var d1=await tryPdfJs(cands[i].bytes.slice()); if(d1) return {kind:'pdfjs',doc:d1,bytes:cands[i].bytes.slice(),truncated:truncated,tag:cands[i].tag}; }
     catch(e){ lastErr=e; tried.push('pdf.js/'+cands[i].tag); }
   }
   if(lastErr && (lastErr.name==='PasswordException' || /password/i.test(String(lastErr.message||'')))){
@@ -1605,7 +1605,7 @@ async function openPdfAny(file,password){
   }
   for(var i2=0;i2<cands.length;i2++){
     try{
-      var fixed=await repairPdfBytes(cands[i2].bytes);
+      var fixed=await repairPdfBytes(cands[i2].bytes.slice());
       var d2=await tryPdfJs(fixed);
       if(d2) return {kind:'pdfjs',doc:d2,bytes:fixed,truncated:truncated,tag:'pdf-lib/'+cands[i2].tag};
     }catch(e2){ lastErr=e2; tried.push('pdf-lib/'+cands[i2].tag); }
@@ -1613,8 +1613,8 @@ async function openPdfAny(file,password){
   for(var i3=0;i3<cands.length;i3++){
     try{
       var lib=await loadPdfium();
-      var pd=await lib.loadDocument(cands[i3].bytes, password||undefined);
-      if(pd && pd.getPageCount()>0) return {kind:'pdfium',doc:pd,bytes:cands[i3].bytes,truncated:truncated,tag:'pdfium/'+cands[i3].tag};
+      var pd=await lib.loadDocument(cands[i3].bytes.slice(), password||undefined);
+      if(pd && pd.getPageCount()>0) return {kind:'pdfium',doc:pd,bytes:cands[i3].bytes.slice(),truncated:truncated,tag:'pdfium/'+cands[i3].tag};
     }catch(e3){ lastErr=e3; tried.push('pdfium/'+cands[i3].tag); }
   }
   PDF_NEEDS_APP=true;
