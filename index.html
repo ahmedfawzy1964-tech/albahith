@@ -1339,7 +1339,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='2.6';
+var APP_VER='2.7';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -1362,7 +1362,8 @@ function ocrDiagLine(){
   var d=ocrDiag();
   if(!d||!d.file) return 'فحص OCR: مش متاح.';
   var kb=Math.round((d.size||0)/1024), sz=kb>1024?(arNum(Math.round(kb/1024))+' ميجا'):(arNum(kb)+' كيلو');
-  return 'المحرك: Tesseract فقط · ملف اللغة: '+esc(d.file)+' · '+(d.exists?('موجود ('+sz+')'):'ناقص!');
+  var eng=(d.engine==='LSTM_ONLY')?'Tesseract 4 (LSTM)':'Tesseract';
+  return 'المحرك: '+esc(eng)+' · ملف اللغة: '+esc(d.file)+' · '+(d.exists?('موجود ('+sz+')'):'ناقص!');
 }
 function ocrPdf(){
   return new Promise(function(res,rej){
@@ -1382,7 +1383,7 @@ function ocrPdf(){
         if(j && j.ok) res(j); else rej(new Error((j&&j.error)||'فشل OCR'));
       }catch(e){ rej(e); }
     };
-    try{ b.startOcr(androidUri(),'ara'); }catch(e){ rej(e); }
+    try{ b.startOcr(androidUri(),'ara+eng'); }catch(e){ rej(e); }
   });
 }
 
@@ -1834,7 +1835,7 @@ function viewAI(host,tool){
             '<div class="small" style="margin-top:6px">'+ocrDiagLine()+'</div>'+
             '<div class="small" style="margin-top:6px">'+(pages>0?('عدد الصفحات: '+arNum(pages)+' · المتوقع حوالي '+arNum(est)+' دقيقة.'):'عدد الصفحات مش معروف.')+
             ' OCR بيشتغل على الجهاز من غير نت، صفحة صفحة، وتقدر توقفه في أي وقت.</div>'+
-            '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="mini p" id="ocrgo">ابدأ الـOCR (عربي)</button>'+
+            '<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="mini p" id="ocrgo">ابدأ الـOCR (عربي + إنجليزي)</button>'+
             '<button class="mini" id="ocrcancel" style="display:none">وقّف</button></div>'+
             '<div id="ocrwrap" style="display:none;margin-top:8px"><div style="height:8px;background:var(--ringtrack,#eee);border-radius:99px;overflow:hidden"><div id="ocrfill" style="height:100%;width:0%;background:#7C3AED;transition:width .3s"></div></div>'+
             '<div class="small" id="ocrstat" style="margin-top:4px">بيجهّز…</div></div>';
