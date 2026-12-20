@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>إحصائيات زيارات الباحث الذكي</title>
+<style>
+  :root{--ink:#1B1436;--muted:#6B6480;--line:#E7E2F5;--card:#FFFFFF;--bg:#F6F3FF;--v:#7C3AED;--v2:#A855F7;--teal:#0D9488}
+  @media (prefers-color-scheme:dark){
+    :root{--ink:#F3F0FF;--muted:#A9A2C4;--line:#312A4D;--card:#1A1530;--bg:#120E22}
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:"Segoe UI",Tahoma,Arial,sans-serif;line-height:1.8}
+  .wrap{max-width:760px;margin:0 auto;padding:22px 16px 40px}
+  header{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+  .logo{width:46px;height:46px;border-radius:14px;background:linear-gradient(135deg,var(--v),var(--v2));display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:20px}
+  h1{font-size:19px;margin:0}
+  header p{margin:2px 0 0;color:var(--muted);font-size:12.5px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px}
+  .card .lbl{color:var(--muted);font-size:12.5px}
+  .card .val{font-size:26px;font-weight:800;margin-top:4px;font-variant-numeric:tabular-nums}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}
+  .panel h2{font-size:14px;margin:0 0 12px}
+  .bars{display:flex;align-items:flex-end;gap:6px;height:120px}
+  .bar{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:6px;height:100%}
+  .bar .fill{width:100%;background:linear-gradient(180deg,var(--v2),var(--v));border-radius:6px 6px 0 0;min-height:2px;transition:height .3s}
+  .bar .n{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .bar .d{font-size:9.5px;color:var(--muted);white-space:nowrap}
+  .row{display:flex;justify-content:space-between;border-bottom:1px dashed var(--line);padding:7px 0;font-size:13px}
+  .row:last-child{border:0}
+  .row b{font-variant-numeric:tabular-nums}
+  .muted{color:var(--muted);font-size:12.5px}
+  .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:8px}
+  button,a.btn{cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:8px 14px;font-size:13px;text-decoration:none;font-family:inherit}
+  button.primary{background:linear-gradient(135deg,var(--v),var(--v2));color:#fff;border:0}
+  .err{color:#DC2626;font-size:12.5px}
+  footer{color:var(--muted);font-size:12px;text-align:center;margin-top:18px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">ب</div>
+    <div>
+      <h1>إحصائيات زيارات الباحث الذكي</h1>
+      <p>عدّاد مجاني بلا كوكيز وبلا بيانات شخصية · بيتحدّث كل ما تفتح الصفحة</p>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card"><div class="lbl">إجمالي الزيارات</div><div class="val" id="total">…</div></div>
+    <div class="card"><div class="lbl">زيارات النهاردة</div><div class="val" id="today">…</div></div>
+    <div class="card"><div class="lbl">تحميلات نسخة الأندرويد</div><div class="val" id="apk">…</div></div>
+  </div>
+
+  <div class="panel">
+    <h2>آخر ١٤ يوم</h2>
+    <div class="bars" id="bars"></div>
+    <div id="days" style="margin-top:14px"></div>
+  </div>
+
+  <div class="panel">
+    <h2>الأرقام كلها</h2>
+    <div id="allrows" class="muted">بيحمّل…</div>
+    <div class="actions">
+      <button class="primary" id="again">حدّث الأرقام</button>
+      <a class="btn" href="./">ارجع للموقع</a>
+    </div>
+    <div class="err" id="err"></div>
+  </div>
+
+  <footer>الباحث الذكي · من إعداد وتنفيذ أحمد فوزى أحمد إبراهيم</footer>
+</div>
+
+<script>
+(function(){
+  var NS='albahith-ahmedfawzy1964-tech-gh', BASE='https://abacus.jasoncameron.dev';
+  var arNum=function(n){ try{ return Number(n).toLocaleString('ar-EG'); }catch(e){ return String(n); } };
+  var z=function(n){ return (n<10?'0':'')+n; };
+  var dayKey=function(d){ return 'd-'+d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate()); };
+  var dayLabel=function(d){ return z(d.getDate())+'/'+z(d.getMonth()+1); };
+
+  function get(key){
+    return fetch(BASE+'/get/'+NS+'/'+key,{cache:'no-store'}).then(function(r){
+      if(r.status===404) return 0;
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      return r.json();
+    }).then(function(j){ return (j&&typeof j.value==='number')?j.value:0; })
+      .catch(function(){ return null; });
+  }
+
+  function render(){
+    var errEl=document.getElementById('err'); errEl.textContent='';
+    var today=new Date();
+    var days=[];
+    for(var i=13;i>=0;i--){ var d=new Date(today.getFullYear(),today.getMonth(),today.getDate()-i); days.push(d); }
+
+    Promise.all([get('visits'), get('apk'), get(dayKey(today))].concat(days.map(function(d){ return get(dayKey(d)); })))
+      .then(function(res){
+        var total=res[0], apk=res[1], todayN=res[2], daily=res.slice(3);
+        var failed=res.some(function(x){ return x===null; });
+        var set=function(id,v){ document.getElementById(id).textContent=(v===null?'—':arNum(v)); };
+        set('total',total); set('apk',apk); set('today',todayN);
+
+        var max=1; daily.forEach(function(v){ if(v&&v>max) max=v; });
+        var bars=document.getElementById('bars'); bars.innerHTML='';
+        days.forEach(function(d,i){
+          var v=daily[i]||0;
+          var w=document.createElement('div'); w.className='bar';
+          var fill=document.createElement('div'); fill.className='fill';
+          fill.style.height=Math.max(2,Math.round((v/max)*92))+'px';
+          var n=document.createElement('div'); n.className='n'; n.textContent=arNum(v);
+          var dl=document.createElement('div'); dl.className='d'; dl.textContent=dayLabel(d);
+          w.appendChild(n); w.appendChild(fill); w.appendChild(dl); bars.appendChild(w);
+        });
+
+        var rows=document.getElementById('days'); rows.innerHTML='';
+        var sum=daily.reduce(function(a,b){ return a+(b||0); },0);
+        rows.innerHTML='<div class="row"><span>مجموع آخر ١٤ يوم</span><b>'+arNum(sum)+'</b></div>'+
+                       '<div class="row"><span>متوسط اليوم في آخر ١٤ يوم</span><b>'+arNum(Math.round(sum/14*10)/10)+'</b></div>';
+
+        var all=document.getElementById('allrows'); all.innerHTML='';
+        all.innerHTML='<div class="row"><span>إجمالي الزيارات (كل الفتحات)</span><b>'+arNum(total||0)+'</b></div>'+
+                      '<div class="row"><span>زيارات النهاردة</span><b>'+arNum(todayN||0)+'</b></div>'+
+                      '<div class="row"><span>تحميلات نسخة الأندرويد</span><b>'+arNum(apk||0)+'</b></div>';
+        if(failed) errEl.textContent='بعض الأرقام مش راجعة دلوقتي (مشكلة نت أو الخدمة). جرّب «حدّث الأرقام».';
+      });
+  }
+
+  document.getElementById('again').addEventListener('click',render);
+  render();
+})();
+</script>
+</body>
+</html>

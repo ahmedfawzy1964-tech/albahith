@@ -1406,7 +1406,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.8';
+var APP_VER='3.9';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -3294,6 +3294,7 @@ function viewSettings(host){
    '<div class="panel"><h3 style="font-size:13.5px;font-weight:800;margin-bottom:8px">الخصوصية وحدود النسخة المجانية</h3>'+
    '<div class="small" style="line-height:2">• الأدوات الذكية بتبعت النص لمفتاحك على Gemini، وشروط المفتاح المجاني إنك ما تبعتش بيانات حساسة (أبحاث لسه منشورة، بيانات طلبة، أسماء أشخاص).<br>'+
    '• مفيش سيرفر لالباحث الذكي: مفيش حساب ولا رفع ملفات. كل حاجة في متصفحك.<br>'+
+   '• الحاجة الوحيدة اللي بتخرج من الجهاز من غير طلبك هي عدد فتح الصفحة، على عدّاد زيارات مجاني (Abacus): رقم بس، بلا كوكيز وبلا بيانات شخصية وبلا معرّفات. الزيارات: <b id="vctotal">…</b>'+(vcOn()?' · <a href="stats.html" target="_blank" rel="noopener">صفحة الإحصائيات</a>':'')+'<br>'+
    '• المفتاح المجاني له حد استخدام يومي، ولو خلص بتستنى أو بتحط مفتاح تاني.<br>'+
    '• التحقق من المراجع بيدور في Crossref وOpenAlex وDOAJ. الكتب والمجلات المصرية مش كلها مفهرسة، فالمرجع اللي مش موجود بيتعلّم «محتاج تأكيد» ومش معناه إنه مزيف.<br>'+
    '• الباحث الذكي ما بيضمنش «صفر مرجع مختلق»: التوليد ممكن يغلط، والتحقق بيلقط اللي مش موجود في التلاتة بس. راجع مراجعك بنفسك قبل التسليم.</div></div>';
@@ -3321,6 +3322,9 @@ function viewSettings(host){
     catch(e){ toast(errText(e),4200); }
     this.disabled=false; this.textContent='اختبار';
   });
+  if($('#vctotal')){
+    if(vcOn()) vcCount('visits',$('#vctotal')); else $('#vctotal').textContent='—';
+  }
   $('#thm').addEventListener('change',function(){ S.settings.theme=this.value; save(); applyTheme(); });
   $('#cit').addEventListener('change',function(){ S.settings.cite=this.value; if(S.thesis)S.thesis.meta.cite=this.value; save(); });
   $('#bk').addEventListener('click',function(){
@@ -3379,6 +3383,26 @@ function viewTool(host,id){
   else if(t.kind==='reflist') viewReflist(host);
   else if(t.kind==='batch') viewBatch(host);
   else if(t.kind==='counter') viewCounter(host);
+}
+/* ---------------- visit counter: مجاني، بلا كوكيز وبلا بيانات شخصية ---------------- */
+var VC={ns:'albahith-ahmedfawzy1964-tech-gh',base:'https://abacus.jasoncameron.dev'};
+function vcUrl(kind,key){ return VC.base+'/'+kind+'/'+VC.ns+'/'+key; }
+function vcDayKey(d){ var z=function(n){return (n<10?'0':'')+n}; return 'd-'+d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate()); }
+function vcOn(){ try{ return /^https?:$/.test(location.protocol) && !!window.fetch; }catch(e){ return false; } }
+function vcHit(key){ if(!vcOn()) return; try{ fetch(vcUrl('hit',key),{cache:'no-store'}).catch(function(){}); }catch(e){} }
+function vcCount(key,el){
+  if(!vcOn()||!el) return;
+  try{ fetch(vcUrl('get',key),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
+    if(j&&typeof j.value==='number') el.textContent=arNum(j.value);
+  }).catch(function(){}); }catch(e){}
+}
+function vcBoot(){
+  if(!vcOn()) return;
+  vcHit('visits'); vcHit(vcDayKey(new Date()));
+  document.addEventListener('click',function(ev){
+    var a=(ev.target&&ev.target.closest)?ev.target.closest('a[href*="Bahith-AlZaki-latest.apk"]'):null;
+    if(a) vcHit('apk');
+  },true);
 }
 function dirForValue(v){ return /^[\x20-\x7E]/.test(String(v||'').trim()) ? 'ltr' : 'rtl'; }
 function autoDirAll(){
@@ -3446,6 +3470,7 @@ window.addEventListener('popstate',route);
 if('scrollRestoration' in history){ try{ history.scrollRestoration='manual'; }catch(e){} }
 if(!location.hash) location.replace('#/');
 route();
+vcBoot();
 if(!LSOK){
   setTimeout(function(){ toast('المتصفح مانع التخزين المحلي، فبياناتك هتضيع لما تقفل. جرّب تفتح الملف من متصفح تاني.',5200); },1200);
 }
