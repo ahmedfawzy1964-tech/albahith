@@ -1881,7 +1881,7 @@ function docxPar(text,o){
   var jc=o.center?'<w:jc w:val="center"/>':'<w:jc w:val="both"/>';
   var spacing=o.spacing||'<w:spacing w:after="120" w:line="340" w:lineRule="auto"/>';
   var outline=(o.outline!=null)?'<w:outlineLvl w:val="'+o.outline+'"/>':'';
-  var runPr=_DOCX_FONT+(o.bold?'<w:b/><w:bCs/>':'')+'<w:sz w:val="'+sz+'"/><w:szCs w:val="'+sz+'"/><w:rtl/>';
+  var runPr=_DOCX_FONT+(o.bold?'<w:b/><w:bCs/>':'')+'<w:sz w:val="'+sz+'"/><w:szCs w:val="'+sz+'"/>'+(o.ltr?'':'<w:rtl/>');
   return '<w:p><w:pPr><w:bidi/>'+spacing+jc+outline+'<w:rPr>'+runPr+'</w:rPr></w:pPr>'+
          '<w:r><w:rPr>'+runPr+'</w:rPr><w:t xml:space="preserve">'+xmlEsc(text)+'</w:t></w:r></w:p>';
 }
@@ -1892,6 +1892,7 @@ function makeDocx(blocks,logo){
     if(b.t==='h1') return docxPar(b.text,{sz:32,bold:true,outline:0,spacing:'<w:spacing w:before="320" w:after="140"/>'});
     if(b.t==='h2') return docxPar(b.text,{sz:26,bold:true,outline:1,spacing:'<w:spacing w:before="220" w:after="100"/>'});
     if(b.t==='li') return docxPar('• '+b.text,{sz:24});
+    if(b.t==='pl') return docxPar(b.text,{sz:24,ltr:true});
     return docxPar(b.text,{sz:24});
   }).join('');
   var logoPar='',logoParts=[],logoRels='',logoCT='';
@@ -1954,6 +1955,7 @@ function blocksToHTML(blocks){
     if(b.t==='h1') return '<h1>'+esc(b.text)+'</h1>';
     if(b.t==='h2') return '<h2>'+esc(b.text)+'</h2>';
     if(b.t==='li') return '<p>• '+esc(b.text)+'</p>';
+    if(b.t==='pl') return '<p>'+esc(b.text)+'</p>';
     return '<p>'+esc(b.text)+'</p>';
   }).join('');
 }
@@ -3332,9 +3334,9 @@ function approvalBlocks(th){
   [['تاريخ موافقة مجلس الكلية على التسجيل',a.dRegFaculty],['تاريخ موافقة مجلس الجامعة على التسجيل',a.dRegUniv],['تاريخ موافقة مجلس الكلية على تشكيل اللجنة',a.dFormation]].forEach(function(r){ b.push({t:'p',text:r[0]+': '+(r[1]||'')}); });
   b.push({t:'h2',text:'٣) عنوان الرسالة'});
   b.push({t:'p',text:'العنوان بالعربية: '+(m.title||'')});
-  b.push({t:'p',text:'العنوان بالإنجليزية: '+(a.titleEn||'')});
+  b.push({t:'pl',text:'العنوان بالإنجليزية: \u200E'+(a.titleEn||'')+'\u200E'});
   b.push({t:'h2',text:'٤) بيانات البحث المنشور المستخلص من الرسالة'});
-  [['عنوان البحث',a.pubTitle],['المجلة',a.pubJournal],['تاريخ النشر',a.pubDate],['المجلد / العدد',a.pubVol],['الصفحات',a.pubPages],['ISSN المطبوع',a.pubIssn],['DOI',a.pubDoi],['الناشر',a.pubPublisher],['معامل التأثير (Clarivate)',a.pubIf]].forEach(function(r){ b.push({t:'p',text:r[0]+': '+(r[1]||'')}); });
+  [['عنوان البحث',a.pubTitle,1],['المجلة',a.pubJournal,1],['تاريخ النشر',a.pubDate,1],['المجلد / العدد',a.pubVol,1],['الصفحات',a.pubPages,1],['ISSN المطبوع',a.pubIssn,1],['DOI',a.pubDoi,1],['الناشر',a.pubPublisher,1],['معامل التأثير (Clarivate)',a.pubIf,1]].forEach(function(r){ b.push({t:(r[2]?'pl':'p'),text:r[0]+': '+(r[2]?('\u200E'+(r[1]||'')+'\u200E'):(r[1]||''))}); });
   b.push({t:'p',text:'المرفقات المطلوبة: تقرير مطبوع بمعامل التأثير من ISI أو Scopus · صورة ضوئية من البحث المنشور · خطاب قبول النشر.'});
   b.push({t:'p',text:'عميد الكلية: ....................    المشرف الرئيسي: ....................'});
   return b;
