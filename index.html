@@ -1449,7 +1449,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.15';
+var APP_VER='3.16';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -3119,7 +3119,6 @@ function coverHTML(th){
   var org=(m.uni||'').trim()||t.org;
   var degree=(m.degree||'').trim();
   var year=(m.year||'').trim();
-  var place=(m.place||'').trim();
   var comm=supSorted(th);
   var g=docGeom(th);
   var top=[];
@@ -3130,7 +3129,6 @@ function coverHTML(th){
   var titleBox='<div style="margin:40px auto 0;max-width:96%;padding:18px 20px;border:1.8px solid #1a1a1a;border-radius:6px">'+
       '<div style="font-size:13px;color:#444;margin-bottom:8px">موضوع البحث</div>'+
       '<div style="font-size:24px;font-weight:800;line-height:1.55">'+esc(title)+'</div></div>';
-  var placeLine=place?('<div style="margin-top:16px;font-size:14px;line-height:1.8">مكان تطبيق الرسالة: <b>'+esc(place)+'</b></div>'):'';
   var phrase='<div style="margin-top:16px;font-size:14px;line-height:1.9">'+esc(t.phrase)+(degree?(' لنيل درجة '+esc(degree)):'')+(m.spec?(' في '+esc(m.spec)):'')+'</div>';
   var who=[];
   if(m.student) who.push('<div style="margin-top:22px;font-size:14px"><span style="color:#444">إعداد الباحث</span><div style="font-size:17px;font-weight:700;margin-top:3px">'+esc(m.student)+'</div></div>');
@@ -3140,7 +3138,7 @@ function coverHTML(th){
     '</div></div>');
   var foot='<div style="margin-top:auto;padding-top:20px;font-size:14px;font-weight:700">'+esc(year||String(new Date().getFullYear()))+'</div>';
   return '<div class="pdfpage cover"><div class="pg-body" style="top:'+Math.round(g.padTop)+'px;left:'+Math.round(g.padSide)+'px;right:'+Math.round(g.padSide)+'px;bottom:'+Math.round(g.padTop)+'px;'+bodyStyle(g)+'text-align:center;display:flex;flex-direction:column;justify-content:flex-start">'+
-    top.join('')+titleBox+placeLine+phrase+who.join('')+foot+'</div></div>';
+    top.join('')+titleBox+phrase+who.join('')+foot+'</div></div>';
 }
 function blockHTML(b){
   if(b.t==='h1') return '<h1>'+esc(b.text)+'</h1>';
@@ -3481,7 +3479,7 @@ function viewThesis(host){
     '<input class="inp" id="m_degree_x" style="margin-top:8px;display:none" value="'+esc(DEG_STD.indexOf(th.meta.degree)>-1?'':(th.meta.degree||''))+'" placeholder="اكتب الدرجة (مثال: دبلوم)"></div></div>'+
     '<div class="frow"><div class="fld wide"><label>عنوان الرسالة</label><input class="inp" id="m_title" value="'+esc(th.meta.title)+'" placeholder="أثر … على …"></div></div>'+
     '<div class="frow"><div class="fld"><label>السنة الجامعية</label><input class="inp" id="m_year" value="'+esc(th.meta.year||'')+'" placeholder="٢٠٢٦"></div>'+
-    '<div class="fld wide"><label>مكان تطبيق الرسالة</label><input class="inp" id="m_place" value="'+esc(th.meta.place||'')+'" placeholder="مثال: شركة أسيوط لتكرير البترول"></div></div>'+
+    '</div>'+
     '<div style="margin:10px 0 4px"><label style="font-size:12px;font-weight:700;color:var(--muted)">لجنة الإشراف</label>'+
     '<div id="supbox" style="margin-top:6px">'+supRowsHTML(th,'m_')+'</div></div>'+
     '<div class="frow"><div class="fld"><label>المنهج</label><input class="inp" id="m_method" value="'+esc(th.meta.method)+'" placeholder="وصفي تحليلي"></div>'+
@@ -3503,7 +3501,7 @@ function viewThesis(host){
       var dv=$('#m_degree')?$('#m_degree').value:'';
       th.meta.degree=(dv==='__other')?(($('#m_degree_x')||{}).value||'').trim():dv;
       th.meta.uni=($('#m_uni')||{}).value||''; th.meta.cover=($('#m_cover')||{}).value||'sadat';
-      th.meta.year=($('#m_year')||{}).value||''; th.meta.place=($('#m_place')||{}).value||'';
+      th.meta.year=($('#m_year')||{}).value||''; if($('#m_place')) th.meta.place=$('#m_place').value||'';
       th.meta.lang=$('#m_lang').value; th.meta.cite=$('#m_cite').value;
       if(!th.meta.title) return toast('اكتب عنوان الرسالة');
       th.meta.supervisors=supList(th);
@@ -3538,7 +3536,7 @@ function viewThesis(host){
   '<div class="mi"><span>التخصص</span><b>'+esc(th.meta.spec||'-')+'</b></div><div class="mi"><span>اللغة</span><b>'+esc(th.meta.lang)+'</b></div>'+
   '<div class="mi"><span>الباحث</span><b>'+esc(th.meta.student||'-')+'</b></div>'+
   '<div class="mi"><span>لجنة الإشراف</span><b>'+((supSorted(th).length)?esc(supSorted(th).map(function(x){return supFull(x)+(x.role?(' — '+x.role):'')}).join(' · ')):'-')+'</b></div>'+
-  '<div class="mi"><span>مكان تطبيق الرسالة</span><b>'+esc(th.meta.place||'-')+'</b></div>'+
+
   '<div class="mi"><span>الدرجة العلمية</span><b>'+esc(th.meta.degree||'-')+'</b></div>'+
   '<div class="mi" style="grid-column:span 2"><span>عنوان الرسالة</span><b>'+esc(th.meta.title||'-')+'</b></div>'+
   '<div class="mi"><span>المنهج</span><b>'+esc(th.meta.method||'-')+'</b></div><div class="mi"><span>العينة</span><b>'+esc(th.meta.sample||'-')+'</b></div></div>'+
