@@ -1449,7 +1449,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.13';
+var APP_VER='3.14';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -3074,7 +3074,7 @@ function supList(th){
 }
 function supSorted(th){
   var order={'مشرف رئيسي':0,'مشرف مشارك':1,'عضو':2};
-  return supList(th).slice().sort(function(a,b){
+  return supList(th).filter(function(x){ return (x.name||'').trim(); }).sort(function(a,b){
     var d=(order[a.role]===undefined?3:order[a.role])-(order[b.role]===undefined?3:order[b.role]);
     return d;
   });
@@ -3105,28 +3105,28 @@ function coverHTML(th){
   var org=(m.uni||'').trim()||t.org;
   var degree=(m.degree||'').trim();
   var year=(m.year||'').trim();
+  var place=(m.place||'').trim();
   var comm=supSorted(th);
-  var parts=[];
-  if(org) parts.push('<div style="font-size:20px;font-weight:800;line-height:1.7">'+esc(org)+'</div>');
-  if(m.college) parts.push('<div style="font-size:16px;font-weight:700;margin-top:4px">كلية '+esc(m.college)+'</div>');
-  if(m.dept) parts.push('<div style="font-size:14px;margin-top:2px">قسم '+esc(m.dept)+'</div>');
-  if(m.spec) parts.push('<div style="font-size:13px;color:#444;margin-top:2px">تخصص: '+esc(m.spec)+'</div>');
-  var head=parts.join('');
+  var g=docGeom(th);
+  var top=[];
+  if(org) top.push('<div style="font-size:21px;font-weight:800;line-height:1.6">'+esc(org)+'</div>');
+  if(m.college) top.push('<div style="font-size:16px;font-weight:700;margin-top:6px">كلية '+esc(m.college)+'</div>');
+  if(m.dept) top.push('<div style="font-size:14px;margin-top:3px">قسم '+esc(m.dept)+'</div>');
   var title=(m.title||'عنوان الرسالة');
-  var mid='<div style="margin:52px 0 0;padding:16px 18px;border:1.6px solid #222;border-radius:8px">'+
-      '<div style="font-size:13px;color:#444;margin-bottom:6px">موضوع البحث</div>'+
-      '<div style="font-size:24px;font-weight:800;line-height:1.6">'+esc(title)+'</div></div>';
-  var phrase='<div style="margin-top:34px;font-size:14px;line-height:1.9">'+esc(t.phrase)+(degree?(' لنيل درجة '+esc(degree)):'')+(m.spec?(' في '+esc(m.spec)):'')+'</div>';
+  var titleBox='<div style="margin:40px auto 0;max-width:96%;padding:18px 20px;border:1.8px solid #1a1a1a;border-radius:6px">'+
+      '<div style="font-size:13px;color:#444;margin-bottom:8px">موضوع البحث</div>'+
+      '<div style="font-size:24px;font-weight:800;line-height:1.55">'+esc(title)+'</div></div>';
+  var placeLine=place?('<div style="margin-top:16px;font-size:14px;line-height:1.8">مكان تطبيق الرسالة: <b>'+esc(place)+'</b></div>'):'';
+  var phrase='<div style="margin-top:16px;font-size:14px;line-height:1.9">'+esc(t.phrase)+(degree?(' لنيل درجة '+esc(degree)):'')+(m.spec?(' في '+esc(m.spec)):'')+'</div>';
   var who=[];
-  if(m.student) who.push('<div style="margin-top:26px;font-size:14px"><span style="color:#444">إعداد الباحث</span><div style="font-size:17px;font-weight:700;margin-top:2px">'+esc(m.student)+'</div></div>');
-  if(comm.length) who.push('<div style="margin-top:18px;font-size:14px"><span style="color:#444">لجنة الإشراف</span>'+
+  if(m.student) who.push('<div style="margin-top:22px;font-size:14px"><span style="color:#444">إعداد الباحث</span><div style="font-size:17px;font-weight:700;margin-top:3px">'+esc(m.student)+'</div></div>');
+  if(comm.length) who.push('<div style="margin-top:16px;font-size:14px"><span style="color:#444">لجنة الإشراف</span>'+
     '<div style="font-size:15px;font-weight:700;margin-top:4px;line-height:1.95">'+
     comm.map(function(sp,i){ return '<div>'+arNum(i+1)+'. '+esc(supFull(sp))+(sp.role?' — '+esc(sp.role):'')+'</div>'; }).join('')+
     '</div></div>');
-  var foot='<div style="margin-top:auto;font-size:13px;color:#333;padding-top:18px">'+esc(year||String(new Date().getFullYear()))+'</div>';
-  var g=docGeom(th);
+  var foot='<div style="margin-top:auto;padding-top:20px;font-size:14px;font-weight:700">'+esc(year||String(new Date().getFullYear()))+'</div>';
   return '<div class="pdfpage cover"><div class="pg-body" style="top:'+Math.round(g.padTop)+'px;left:'+Math.round(g.padSide)+'px;right:'+Math.round(g.padSide)+'px;bottom:'+Math.round(g.padTop)+'px;'+bodyStyle(g)+'text-align:center;display:flex;flex-direction:column;justify-content:flex-start">'+
-    head+mid+phrase+who.join('')+foot+'</div></div>';
+    top.join('')+titleBox+placeLine+phrase+who.join('')+foot+'</div></div>';
 }
 function blockHTML(b){
   if(b.t==='h1') return '<h1>'+esc(b.text)+'</h1>';
@@ -3466,7 +3466,8 @@ function viewThesis(host){
     '<div class="fld"><label>الدرجة العلمية</label>'+degSelect(th.meta.degree)+
     '<input class="inp" id="m_degree_x" style="margin-top:8px;display:none" value="'+esc(DEG_STD.indexOf(th.meta.degree)>-1?'':(th.meta.degree||''))+'" placeholder="اكتب الدرجة (مثال: دبلوم)"></div></div>'+
     '<div class="frow"><div class="fld wide"><label>عنوان الرسالة</label><input class="inp" id="m_title" value="'+esc(th.meta.title)+'" placeholder="أثر … على …"></div></div>'+
-    '<div class="frow"><div class="fld"><label>السنة الجامعية</label><input class="inp" id="m_year" value="'+esc(th.meta.year||'')+'" placeholder="٢٠٢٦"></div></div>'+
+    '<div class="frow"><div class="fld"><label>السنة الجامعية</label><input class="inp" id="m_year" value="'+esc(th.meta.year||'')+'" placeholder="٢٠٢٦"></div>'+
+    '<div class="fld wide"><label>مكان تطبيق الرسالة</label><input class="inp" id="m_place" value="'+esc(th.meta.place||'')+'" placeholder="مثال: شركة أسيوط لتكرير البترول"></div></div>'+
     '<div style="margin:10px 0 4px"><label style="font-size:12px;font-weight:700;color:var(--muted)">لجنة الإشراف</label>'+
     '<div id="supbox" style="margin-top:6px">'+supRowsHTML(th,'m_')+'</div></div>'+
     '<div class="frow"><div class="fld"><label>المنهج</label><input class="inp" id="m_method" value="'+esc(th.meta.method)+'" placeholder="وصفي تحليلي"></div>'+
@@ -3488,9 +3489,10 @@ function viewThesis(host){
       var dv=$('#m_degree')?$('#m_degree').value:'';
       th.meta.degree=(dv==='__other')?(($('#m_degree_x')||{}).value||'').trim():dv;
       th.meta.uni=($('#m_uni')||{}).value||''; th.meta.cover=($('#m_cover')||{}).value||'sadat';
-      th.meta.year=($('#m_year')||{}).value||'';
+      th.meta.year=($('#m_year')||{}).value||''; th.meta.place=($('#m_place')||{}).value||'';
       th.meta.lang=$('#m_lang').value; th.meta.cite=$('#m_cite').value;
       if(!th.meta.title) return toast('اكتب عنوان الرسالة');
+      th.meta.supervisors=supList(th);
       S.settings.cite=th.meta.cite;
       if(th.outline&&th.outline.length&&th.editing){ th.editing=false; th.built=true; save(); render(); return; }
       buildOutline(th); save(); render();
@@ -3516,6 +3518,7 @@ function viewThesis(host){
   '<div class="mi"><span>التخصص</span><b>'+esc(th.meta.spec||'-')+'</b></div><div class="mi"><span>اللغة</span><b>'+esc(th.meta.lang)+'</b></div>'+
   '<div class="mi"><span>الباحث</span><b>'+esc(th.meta.student||'-')+'</b></div>'+
   '<div class="mi"><span>لجنة الإشراف</span><b>'+((supSorted(th).length)?esc(supSorted(th).map(function(x){return supFull(x)+(x.role?(' — '+x.role):'')}).join(' · ')):'-')+'</b></div>'+
+  '<div class="mi"><span>مكان تطبيق الرسالة</span><b>'+esc(th.meta.place||'-')+'</b></div>'+
   '<div class="mi"><span>الدرجة العلمية</span><b>'+esc(th.meta.degree||'-')+'</b></div>'+
   '<div class="mi" style="grid-column:span 2"><span>عنوان الرسالة</span><b>'+esc(th.meta.title||'-')+'</b></div>'+
   '<div class="mi"><span>المنهج</span><b>'+esc(th.meta.method||'-')+'</b></div><div class="mi"><span>العينة</span><b>'+esc(th.meta.sample||'-')+'</b></div></div>'+
@@ -3768,22 +3771,6 @@ function wireThesis(host,th){
     }
   });
   host.addEventListener('click',function(ev){
-    var supBtn=ev.target.closest('[data-sup-add],[data-sup-del],[data-sup-up],[data-sup-down]');
-    if(supBtn){
-      var thS=T(); var arr=supList(thS);
-      if(supBtn.hasAttribute('data-sup-add')){
-        arr.push({id:uid(),name:'',title:'',role:arr.length?'عضو':'مشرف رئيسي'});
-      } else if(supBtn.hasAttribute('data-sup-del')){
-        arr.splice(+supBtn.getAttribute('data-sup-del'),1);
-      } else if(supBtn.hasAttribute('data-sup-up')){
-        var iu=+supBtn.getAttribute('data-sup-up'); if(iu>0){ var t1=arr[iu-1]; arr[iu-1]=arr[iu]; arr[iu]=t1; }
-      } else {
-        var id2=+supBtn.getAttribute('data-sup-down'); if(id2<arr.length-1){ var t2=arr[id2+1]; arr[id2+1]=arr[id2]; arr[id2]=t2; }
-      }
-      save();
-      var box=$('#supbox'); if(box) box.innerHTML=supRowsHTML(T(),'m_');
-      return;
-    }
     var g=ev.target.closest('[data-goto]'); if(!g) return;
     var sid=g.getAttribute('data-goto'), at=+(g.getAttribute('data-at')||0);
     var secEl2=host.querySelector('.sec[data-sid="'+sid+'"]');
@@ -3793,26 +3780,7 @@ function wireThesis(host,th){
     var ta2=secEl2.querySelector('textarea');
     if(ta2){ ta2.focus(); try{ ta2.setSelectionRange(at,at+30); }catch(e){} }
   });
-  host.addEventListener('change',function(ev){
-    var sel=ev.target.closest?ev.target.closest('select[data-sup-k]'):null;
-    if(!sel) return;
-    var thC=T(); var lc=supList(thC); var ic=+sel.getAttribute('data-sup-i');
-    if(lc[ic]){ lc[ic][sel.getAttribute('data-sup-k')]=sel.value; save(); }
-  });
   host.addEventListener('input',function(ev){
-    var supInp=ev.target.closest('[data-sup-i]');
-    if(supInp){
-      var thI=T(); var list=supList(thI); var idx=+supInp.getAttribute('data-sup-i');
-      var key=supInp.getAttribute('data-sup-k');
-      if(list[idx]){ list[idx][key]=supInp.value; clearTimeout(saveT); saveT=setTimeout(save,500); }
-      return;
-    }
-    var supSel=ev.target.closest('[data-sup-k]');
-    if(supSel && supSel.tagName==='SELECT'){
-      var thJ=T(); var ls=supList(thJ); var ix=+supSel.getAttribute('data-sup-i');
-      if(ls[ix]){ ls[ix][supSel.getAttribute('data-sup-k')]=supSel.value; save(); }
-      return;
-    }
     var ta=ev.target.closest('[data-t]'); if(!ta) return;
     var cur=T();
     var sec=findSec(cur,ta.getAttribute('data-t')); if(!sec) return;
@@ -4212,6 +4180,44 @@ document.addEventListener('input',function(ev){
   var el=ev.target;
   if(!el||!el.getAttribute||el.getAttribute('data-dir')!=='auto') return;
   el.dir=dirForValue(el.value);
+},true);
+/* لجنة الإشراف: معالجات عامة تشتغل في كل الشاشات */
+function supRefreshBox(){
+  var box=document.getElementById('supbox');
+  if(box&&S.thesis) box.innerHTML=supRowsHTML(S.thesis,'m_');
+}
+function supSet(i,k,v){
+  if(!S.thesis) return;
+  var arr=supList(S.thesis);
+  if(arr[i]){ arr[i][k]=v; save(); }
+}
+document.addEventListener('click',function(ev){
+  var b=(ev.target&&ev.target.closest)?ev.target.closest('[data-sup-add],[data-sup-del],[data-sup-up],[data-sup-down]'):null;
+  if(!b||!S.thesis) return;
+  ev.preventDefault(); ev.stopPropagation();
+  var arr=supList(S.thesis);
+  if(b.hasAttribute('data-sup-add')){
+    arr.push({id:uid(),name:'',title:'',role:arr.length?'عضو':'مشرف رئيسي'});
+  } else if(b.hasAttribute('data-sup-del')){
+    arr.splice(+b.getAttribute('data-sup-del'),1);
+  } else if(b.hasAttribute('data-sup-up')){
+    var iu=+b.getAttribute('data-sup-up'); if(iu>0){ var t1=arr[iu-1]; arr[iu-1]=arr[iu]; arr[iu]=t1; }
+  } else {
+    var idn=+b.getAttribute('data-sup-down'); if(idn<arr.length-1){ var t2=arr[idn+1]; arr[idn+1]=arr[idn]; arr[idn]=t2; }
+  }
+  save(); supRefreshBox();
+  var last=document.querySelector('[data-sup-row="'+(arr.length-1)+'"] [data-sup-k="name"]');
+  if(last&&b.hasAttribute('data-sup-add')){ try{ last.focus(); }catch(e){} }
+},true);
+document.addEventListener('input',function(ev){
+  var el=ev.target;
+  if(!el||!el.getAttribute) return;
+  if(el.getAttribute('data-sup-k')&&el.tagName!=='SELECT') supSet(+el.getAttribute('data-sup-i'),el.getAttribute('data-sup-k'),el.value);
+},true);
+document.addEventListener('change',function(ev){
+  var el=ev.target;
+  if(!el||!el.getAttribute) return;
+  if(el.tagName==='SELECT'&&el.getAttribute('data-sup-k')) supSet(+el.getAttribute('data-sup-i'),el.getAttribute('data-sup-k'),el.value);
 },true);
 window.addEventListener('hashchange',route);
 window.addEventListener('popstate',route);
