@@ -1454,7 +1454,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.19';
+var APP_VER='3.20';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -1901,8 +1901,10 @@ function makeDocx(blocks,logo){
     logoParts.push({name:'word/media/logo.'+lex,data:logo.bytes});
     logoRels='<Relationship Id="rIdLogo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.'+lex+'"/>';
     logoCT='<Default Extension="'+lex+'" ContentType="'+(lex==='png'?'image/png':'image/jpeg')+'"/>';
-    var lcy=Math.round(0.78*914400), lcx=Math.round(lcy*(+logo.w)/((+logo.h)||1));
-    logoPar='<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="160"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="'+lcx+'" cy="'+lcy+'"/><wp:docPr id="1" name="Logo"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="logo.'+lex+'"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdLogo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="'+lcx+'" cy="'+lcy+'"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>';
+    var lmm=(+logo.mm>0)?+logo.mm:20;
+    var lcy=Math.round(lmm*36000), lcx=Math.round(lcy*(+logo.w)/((+logo.h)||1));
+    var ljc=(logo.align==='right'?'right':(logo.align==='left'?'left':'center'));
+    logoPar='<w:p><w:pPr><w:jc w:val="'+ljc+'"/><w:spacing w:after="160"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="'+lcx+'" cy="'+lcy+'"/><wp:docPr id="1" name="Logo"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="logo.'+lex+'"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdLogo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="'+lcx+'" cy="'+lcy+'"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>';
   }
   var sect='<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/><w:bidi/><w:cols w:space="708"/></w:sectPr>';
   var doc='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>'+logoPar+body+sect+'</w:body></w:document>';
@@ -3155,16 +3157,20 @@ function supMoveMember(i,d){
 
 /* ---------------- form logo ---------------- */
 function formLogo(th){ th.meta=th.meta||{}; return th.meta.logo||''; }
+function formLogoPos(th){ var v=(th.meta||{}).logoPos; return (v==='right'||v==='left')?v:'center'; }
+function formLogoMm(th){ var v=+((th.meta||{}).logoSize||0); return (v>0?v:18); }
 function logoImgHTML(th,mm){
   var src=formLogo(th); if(!src) return '';
-  return '<div style="text-align:center;margin:0 0 8px"><img src="'+src+'" alt="" data-h="'+(mm||20)+'" style="height:'+(mm||20)+'mm;max-width:72mm;object-fit:contain"></div>';
+  var h=formLogoMm(th), pos=formLogoPos(th);
+  var al=(pos==='right'?'right':(pos==='left'?'left':'center'));
+  return '<div style="text-align:'+al+';margin:0 0 8px"><img src="'+src+'" alt="" data-h="'+h+'" style="height:'+h+'mm;max-width:72mm;object-fit:contain"></div>';
 }
-function logoBytes(th){
+function logoBytes(th,defMm){
   var src=formLogo(th); if(!src) return null;
   var m=/^data:([^;]+);base64,([\s\S]*)$/.exec(src); if(!m) return null;
   var mime=m[1]||'image/png';
   var ext=(mime.indexOf('jpeg')>=0||mime.indexOf('jpg')>=0)?'jpeg':'png';
-  try{ return {bytes:b64ToBytes(m[2]),ext:ext,w:(th.meta.logoW||600),h:(th.meta.logoH||300)}; }catch(e){ return null; }
+  try{ return {bytes:b64ToBytes(m[2]),ext:ext,w:(th.meta.logoW||600),h:(th.meta.logoH||300),mm:formLogoMm(th,defMm),align:formLogoPos(th)}; }catch(e){ return null; }
 }
 function fitFormLogo(container){
   if(!container) return;
@@ -3227,6 +3233,22 @@ function formLogoRowHTML(th){
       '<button class="btn ghost" id="logoPick" type="button">'+(src?'تغيير الشعار':'اختيار صورة')+'</button>'+
       (src?'<button class="btn ghost" id="logoDel" type="button">حذف الشعار</button>':'')+
     '</div>'+
+    (src?(
+      '<div style="margin-top:10px"><div style="font-size:11.5px;font-weight:700;margin-bottom:6px">مكان الشعار</div>'+
+      '<div style="display:flex;gap:6px;flex-wrap:wrap">'+
+        [['right','يمين'],['center','وسط'],['left','يسار']].map(function(o){
+          var on=(formLogoPos(th)===o[0]);
+          return '<button type="button" class="mini" data-logopos="'+o[0]+'" style="'+(on?'background:#1d4ed8;color:#fff;border-color:#1d4ed8':'')+'">'+o[1]+'</button>';
+        }).join('')+
+      '</div></div>'+
+      '<div style="margin-top:10px"><div style="font-size:11.5px;font-weight:700;margin-bottom:6px">حجم الشعار</div>'+
+      '<div style="display:flex;gap:6px;flex-wrap:wrap">'+
+        [[14,'صغير'],[18,'متوسط'],[22,'كبير']].map(function(o){
+          var on=(formLogoMm(th)===o[0]);
+          return '<button type="button" class="mini" data-logosize="'+o[0]+'" style="'+(on?'background:#1d4ed8;color:#fff;border-color:#1d4ed8':'')+'">'+o[1]+' ('+o[0]+' مم)</button>';
+        }).join('')+
+      '</div></div>'
+    ):'')+
     '<div class="small" style="margin-top:8px">اختار صورة من معرض الصور أو الملفات — بتظهر أعلى النموذج في الطباعة وPDF وWord، وبتتحفظ مع بيانات الرسالة.</div>'+
   '</div>';
 }
@@ -3243,6 +3265,18 @@ function wireFormLogo(th,redraw){
   if(dl) dl.addEventListener('click',function(){
     th.meta=th.meta||{}; th.meta.logo=''; th.meta.logoW=0; th.meta.logoH=0;
     save(); toast('الشعار اتشال'); redraw();
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-logopos]'),function(b){
+    b.addEventListener('click',function(){
+      th.meta=th.meta||{}; th.meta.logoPos=this.getAttribute('data-logopos');
+      save(); redraw();
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('[data-logosize]'),function(b){
+    b.addEventListener('click',function(){
+      th.meta=th.meta||{}; th.meta.logoSize=+this.getAttribute('data-logosize');
+      save(); redraw();
+    });
   });
 }
 function examMeta(th){
@@ -3272,11 +3306,10 @@ function apvRow(k,v,ltr){
 }
 function approvalFormHTML(th){
   var m=th.meta||{}, a=approvalMeta(th), g=docGeom(th), tpl=coverTpl(th);
-  var LOGO_MM=16;
   var org=(m.uni||'').trim()||tpl.org;
   var fac=a.faculty||m.college||'';
   var dep=a.dept||m.dept||'';
-  var head=logoImgHTML(th,LOGO_MM)+'<div style="text-align:center;line-height:1.6">'+
+  var head=logoImgHTML(th)+'<div style="text-align:center;line-height:1.6">'+
     (org?('<div style="font-size:16px;font-weight:800">'+esc(org)+'</div>'):'')+
     (fac?('<div style="font-size:13px;font-weight:700">'+esc(fac)+'</div>'):'')+
     (dep?('<div style="font-size:12.5px">'+esc(dep)+'</div>'):'')+'</div>'+
@@ -3374,7 +3407,7 @@ function examFormHTML(th){
   var rows=comm.length?comm.map(function(sp,i){
     return '<tr><td style="width:34px">'+arNum(i+1)+'</td><td>'+esc(supFull(sp))+'</td><td style="width:96px">'+esc(sp.role||'')+'</td><td style="width:110px"></td></tr>';
   }).join(''):'<tr><td colspan="4" style="color:#777">لا يوجد أعضاء مسجلون — ضيفهم من «تعديل» في بيانات الرسالة.</td></tr>';
-  var head=logoImgHTML(th,20)+'<div style="text-align:center;line-height:1.7">'+
+  var head=logoImgHTML(th)+'<div style="text-align:center;line-height:1.7">'+
     (org?('<div style="font-size:17px;font-weight:800">'+esc(org)+'</div>'):'')+
     (m.college?('<div style="font-size:14px;font-weight:700">كلية '+esc(m.college)+'</div>'):'')+
     (m.dept?('<div style="font-size:12.5px">قسم '+esc(m.dept)+'</div>'):'')+
@@ -3477,7 +3510,7 @@ function coverHTML(th){
   var g=docGeom(th);
   var hasLogo=!!formLogo(th);
   var top=[];
-  if(hasLogo) top.push(logoImgHTML(th,20));
+  if(hasLogo) top.push(logoImgHTML(th));
   if(org) top.push('<div style="font-size:21px;font-weight:800;line-height:1.6">'+esc(org)+'</div>');
   if(m.college) top.push('<div style="font-size:16px;font-weight:700;margin-top:6px">كلية '+esc(m.college)+'</div>');
   if(m.dept) top.push('<div style="font-size:14px;margin-top:3px">قسم '+esc(m.dept)+'</div>');
