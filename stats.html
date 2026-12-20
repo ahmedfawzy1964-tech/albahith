@@ -52,7 +52,7 @@
   <div class="grid">
     <div class="card"><div class="lbl">إجمالي الزيارات</div><div class="val" id="total">…</div></div>
     <div class="card"><div class="lbl">زيارات النهاردة</div><div class="val" id="today">…</div></div>
-    <div class="card"><div class="lbl">تحميلات نسخة الأندرويد</div><div class="val" id="apk">…</div></div>
+    <div class="card"><div class="lbl">مجموع آخر ١٤ يوم</div><div class="val" id="sum14">…</div></div>
   </div>
 
   <div class="panel">
@@ -99,10 +99,10 @@
 
     Promise.all([get('visits'), get('apk'), get(dayKey(today))].concat(days.map(function(d){ return get(dayKey(d)); })))
       .then(function(res){
-        var total=res[0], apk=res[1], todayN=res[2], daily=res.slice(3);
+        var total=res[0], todayN=res[2], daily=res.slice(3);
         var failed=res.some(function(x){ return x===null; });
         var set=function(id,v){ document.getElementById(id).textContent=(v===null?'—':arNum(v)); };
-        set('total',total); set('apk',apk); set('today',todayN);
+        set('total',total); set('today',todayN);
 
         var max=1; daily.forEach(function(v){ if(v&&v>max) max=v; });
         var bars=document.getElementById('bars'); bars.innerHTML='';
@@ -118,13 +118,14 @@
 
         var rows=document.getElementById('days'); rows.innerHTML='';
         var sum=daily.reduce(function(a,b){ return a+(b||0); },0);
+        set('sum14',sum);
         rows.innerHTML='<div class="row"><span>مجموع آخر ١٤ يوم</span><b>'+arNum(sum)+'</b></div>'+
                        '<div class="row"><span>متوسط اليوم في آخر ١٤ يوم</span><b>'+arNum(Math.round(sum/14*10)/10)+'</b></div>';
 
         var all=document.getElementById('allrows'); all.innerHTML='';
         all.innerHTML='<div class="row"><span>إجمالي الزيارات (كل الفتحات)</span><b>'+arNum(total||0)+'</b></div>'+
                       '<div class="row"><span>زيارات النهاردة</span><b>'+arNum(todayN||0)+'</b></div>'+
-                      '<div class="row"><span>تحميلات نسخة الأندرويد</span><b>'+arNum(apk||0)+'</b></div>';
+                      '<div class="row"><span>مجموع آخر ١٤ يوم</span><b>'+arNum(sum)+'</b></div>';
         if(failed) errEl.textContent='بعض الأرقام مش راجعة دلوقتي (مشكلة نت أو الخدمة). جرّب «حدّث الأرقام».';
       });
   }
