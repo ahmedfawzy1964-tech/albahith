@@ -1454,7 +1454,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.18';
+var APP_VER='3.19';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -3475,12 +3475,14 @@ function coverHTML(th){
   var year=(m.year||'').trim();
   var comm=supSorted(th);
   var g=docGeom(th);
+  var hasLogo=!!formLogo(th);
   var top=[];
+  if(hasLogo) top.push(logoImgHTML(th,20));
   if(org) top.push('<div style="font-size:21px;font-weight:800;line-height:1.6">'+esc(org)+'</div>');
   if(m.college) top.push('<div style="font-size:16px;font-weight:700;margin-top:6px">كلية '+esc(m.college)+'</div>');
   if(m.dept) top.push('<div style="font-size:14px;margin-top:3px">قسم '+esc(m.dept)+'</div>');
   var title=(m.title||'عنوان الرسالة');
-  var titleBox='<div style="margin:40px auto 0;max-width:96%;padding:18px 20px;border:1.8px solid #1a1a1a;border-radius:6px">'+
+  var titleBox='<div style="margin:'+(hasLogo?'18px':'40px')+' auto 0;max-width:96%;padding:18px 20px;border:1.8px solid #1a1a1a;border-radius:6px">'+
       '<div style="font-size:13px;color:#444;margin-bottom:8px">موضوع البحث</div>'+
       '<div style="font-size:24px;font-weight:800;line-height:1.55">'+esc(title)+'</div></div>';
   var phrase='<div style="margin-top:16px;font-size:14px;line-height:1.9">'+esc(t.phrase)+(degree?(' لنيل درجة '+esc(degree)):'')+(m.spec?(' في '+esc(m.spec)):'')+'</div>';
@@ -4058,7 +4060,7 @@ function wireThesis(host,th){
     if(t.id==='exw'){
       var th6=T(); var bw=thesisBlocks(th6);
       if(!bw.length) return toast('اكتب مبحث واحد الأول');
-      exportDocx((th6.meta.title||'الرسالة العلمية').slice(0,60),bw);
+      exportDocx((th6.meta.title||'الرسالة العلمية').slice(0,60),bw,logoBytes(th6));
       return;
     }
     if(t.id==='exp'){
@@ -4194,8 +4196,10 @@ function wireThesis(host,th){
         '<div style="max-width:640px;margin:0 auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:16px">'+
         '<h3 style="font-size:14px;font-weight:800;margin:0 0 10px">تنسيق الرسالة العلمية</h3>'+
         fmtEditorHTML('fm_',T())+
+        formLogoRowHTML(T())+
         '<div class="actions" style="margin-top:12px"><button class="btn" id="fmtclose">تم</button><button class="btn ghost" id="fmtpreview">معاينة صفحة</button></div>'+
         '<div id="fmtprev"></div></div></div>';
+      wireFormLogo(T(),function(){ var b=document.getElementById('fmtgo'); if(b) b.click(); });
       wireFmt('fm_',T,function(){
         __pgCache={key:'',val:null};
         var pr=$('#fmtprev'); if(pr) pr.innerHTML='';
