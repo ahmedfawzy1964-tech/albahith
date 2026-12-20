@@ -1406,7 +1406,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.7';
+var APP_VER='3.8';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -2282,7 +2282,7 @@ function viewSources(host,q0){
    '<p>Crossref وOpenAlex وDOAJ وSemantic Scholar وويكيبيديا. البحث مجاني وبلا مفتاح، والنتيجة بتتضاف لقائمة المراجع أو لمكتبتك.</p>'+
    '<div class="tags"><span class="tag ok">'+ic('check')+' بلا مفتاح</span><span class="tag">'+ic('link')+' روابط DOI رسمية</span><span class="tag">'+ic('quote')+' APA وBibTeX</span></div></div></div>'+
    '<div class="panel"><div class="searchbar" style="margin:0;max-width:none"><svg class="ic"><use href="#i-search"/></svg>'+
-   '<input id="q" placeholder="عنوان بحث أو DOI أو كلمات مفتاحية — بالعربي أو بالإنجليزي…" value="'+esc(q0||'')+'">'+
+   '<input id="q" data-dir="auto" placeholder="عنوان بحث أو DOI أو كلمات مفتاحية — بالعربي أو بالإنجليزي…" value="'+esc(q0||'')+'">'+
    '<button class="btn" id="go">ابحث</button></div>'+
    '<div class="chips" style="margin-top:10px">'+
    '<label class="chk"><input type="checkbox" id="s-crossref" checked> Crossref</label>'+
@@ -2451,7 +2451,7 @@ function citeFields(idp){
     ['container','المجلة أو الكتاب','',''],['publisher','الناشر','',''],['vol','المجلد',''],['issue','العدد',''],
     ['pages','الصفحات','10-24'],['doi','DOI','10.xxxx/xxxxx'],['url','رابط','']];
   return '<div class="frow">'+f.map(function(x){
-    return '<div class="fld '+(x[3]||'')+'"><label>'+esc(x[1])+'</label><input class="inp" id="'+idp+x[0]+'" value="'+esc(CITE[x[0]]||'')+'" placeholder="'+esc(x[2])+'"></div>';
+    return '<div class="fld '+(x[3]||'')+'"><label>'+esc(x[1])+'</label><input class="inp" data-dir="auto" id="'+idp+x[0]+'" value="'+esc(CITE[x[0]]||'')+'" placeholder="'+esc(x[2])+'"></div>';
   }).join('')+'</div>';
 }
 function readCite(idp){
@@ -2495,6 +2495,7 @@ function viewCite(host){
       box.onclick=function(ev){
         var b=ev.target.closest('[data-fill]'); if(!b) return;
         applyCand(list[+b.getAttribute('data-fill')],'c_');
+        autoDirAll();
         upd(); toast('اتملأت البيانات — راجعها قبل الحفظ');
       };
     }catch(e){ box.innerHTML='<div class="empty">مش قادر أوصل للمصادر ('+esc(clip(String((e&&e.message)||e),100))+'). اتأكد من النت.</div>'; }
@@ -2657,11 +2658,11 @@ function viewReflist(host){
    '<button class="mini" id="copyall">نسخ الكل</button><button class="mini" id="wordall">Word</button><button class="mini" id="biball">نزّل .bib</button></div>'+
    '<div id="rlist" style="margin-top:12px"></div></div>'+
    '<details class="acc"><summary>ضيف مرجع جديد</summary><div style="padding-top:10px">'+
-   '<div class="frow"><div class="fld"><label>المؤلفون</label><input class="inp" id="n_authors" placeholder="اللقب، الاسم؛ اللقب، الاسم"></div>'+
-   '<div class="fld"><label>السنة</label><input class="inp" id="n_year" placeholder="2024"></div></div>'+
+   '<div class="frow"><div class="fld"><label>المؤلفون</label><input class="inp" data-dir="auto" id="n_authors" placeholder="اللقب، الاسم؛ اللقب، الاسم"></div>'+
+   '<div class="fld"><label>السنة</label><input class="inp" data-dir="auto" id="n_year" placeholder="2024"></div></div>'+
    '<div class="frow"><div class="fld wide"><label>العنوان</label><input class="inp" id="n_title"></div></div>'+
    '<div class="frow"><div class="fld"><label>المجلة أو الناشر</label><input class="inp" id="n_container"></div>'+
-   '<div class="fld"><label>DOI</label><input class="inp" id="n_doi"></div></div>'+
+   '<div class="fld"><label>DOI</label><input class="inp" data-dir="auto" id="n_doi" placeholder="10.xxxx/xxxxx"></div></div>'+
    '<div class="actions"><button class="btn" id="lookupnew">'+ic('search')+' دور عليه واملأ البيانات</button><button class="btn" id="addnew">ضيف وتحقّق</button></div>'+
    '<div id="newcand"></div></div></details>'+
    '<details class="acc" id="bulkacc"><summary>لصق مجموعة مراجع دفعة واحدة</summary><div style="padding-top:10px">'+
@@ -2738,6 +2739,7 @@ function viewReflist(host){
         if($('#n_title')) $('#n_title').value=c.title||'';
         if($('#n_container')) $('#n_container').value=c.venue||'';
         if($('#n_doi')) $('#n_doi').value=c.doi||'';
+        autoDirAll();
         toast('اتملأت البيانات — اضغط «ضيف وتحقّق»');
       };
     }catch(e){ box.innerHTML='<div class="small">مش قادر أوصل للمصادر.</div>'; }
@@ -3162,7 +3164,7 @@ function viewHome(host){
    '<span class="eyebrow">'+ic('spark')+' مجاني بالكامل · بلا اشتراك</span>'+
    '<h1>ابدأ بحثك من مكان واحد</h1>'+
    '<p class="lead">ابحث في ملايين الأبحاث من Crossref وOpenAlex وDOAJ، ولخّص ووثّق واكتب بالعربي والإنجليزي، بأدوات بتشتغل على مفتاحك المجاني.</p>'+
-   '<div class="searchbar"><svg class="ic"><use href="#i-search"/></svg><input id="hq" placeholder="اكتب عنوان بحث أو DOI أو كلمات مفتاحية…"><button class="btn" id="hgo">ابحث '+ic('arrow')+'</button></div>'+
+   '<div class="searchbar"><svg class="ic"><use href="#i-search"/></svg><input id="hq" data-dir="auto" placeholder="اكتب عنوان بحث أو DOI أو كلمات مفتاحية…"><button class="btn" id="hgo">ابحث '+ic('arrow')+'</button></div>'+
    '<div class="quick"><a class="qpill" href="#/tool/summarize">'+ic('upload')+' تلخيص PDF</a><a class="qpill" href="#/tool/cite">'+ic('quote')+' توثيق APA</a><a class="qpill" href="#/tool/compare">'+ic('layers')+' مقارنة دراسات</a><a class="qpill" href="#/tool/plan">'+ic('pen')+' خطة بحث</a></div>'+
    '</div><aside class="hero-side"><div class="srcs"><h4>'+ic('search')+' مصادر متصلة الآن</h4>'+
    '<div class="src"><span class="d"></span> Crossref <small>متصل</small></div>'+
@@ -3277,7 +3279,7 @@ function viewSettings(host){
    '<div style="display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap;background:var(--card2);border:1px dashed var(--line);border-radius:14px;padding:12px 14px;margin-bottom:12px">'+
    '<a class="btn" href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener" style="flex:0 0 auto">'+ic('key')+' هات مفتاح Gemini مجاني</a>'+
    '<div class="small" style="flex:1 1 220px;line-height:1.9">افتح الصفحة بحساب Google، اضغط <b>Create API key</b>، انسخ المفتاح، وارجع الصقه في الخانة اللي تحت. المفتاح مجاني وبيتحفظ على جهازك بس.</div></div>'+
-   '<div class="frow"><div class="fld wide"><label>المفتاح (بيتحفظ في متصفحك بس)</label><input class="inp" id="k" type="password" value="'+esc(m.key)+'" placeholder="AIza…" autocomplete="off"></div></div>'+
+   '<div class="frow"><div class="fld wide"><label>المفتاح (بيتحفظ في متصفحك بس)</label><input class="inp" data-dir="auto" id="k" type="password" value="'+esc(m.key)+'" placeholder="AIza…" autocomplete="off"></div></div>'+
    '<div class="frow"><div class="fld"><label>الموديل</label><select class="sel" id="mdl">'+(m.model?'<option value="'+esc(m.model)+'" selected>'+esc(m.model)+'</option>':'<option value="">— اجلب الموديلات —</option>')+'</select></div></div>'+
    '<div class="actions"><button class="btn" id="savek">حفظ</button><button class="btn ghost" id="getm">جِب الموديلات</button><button class="btn ghost" id="testk">اختبار</button></div>'+
    '<div class="hint">'+ic('shield')+' المفتاح مش بيتبعت لأي حاجة غير Google، وبيتخزن في متصفحك. لو شاركت الموقع مع حد، كل واحد بيحط مفتاحه.</div></div>'+
@@ -3378,6 +3380,10 @@ function viewTool(host,id){
   else if(t.kind==='batch') viewBatch(host);
   else if(t.kind==='counter') viewCounter(host);
 }
+function dirForValue(v){ return /^[\x20-\x7E]/.test(String(v||'').trim()) ? 'ltr' : 'rtl'; }
+function autoDirAll(){
+  $$('[data-dir="auto"]').forEach(function(el){ el.dir=dirForValue(el.value); });
+}
 function updateKeyChip(){
   var c=$('#keychip'), t=$('#keystate');
   if(!c) return;
@@ -3422,6 +3428,7 @@ function route(){
     else viewHome(app);
   }catch(e){ app.innerHTML='<div class="empty">حصل خطأ في الصفحة: '+esc(e.message)+'</div>'; }
   updateKeyChip();
+  autoDirAll();
   resetScroll();
 }
 function render(){ route(); }
@@ -3429,6 +3436,11 @@ function render(){ route(); }
 /* ---------------- boot ---------------- */
 applyTheme();
 document.getElementById('themeBtn').addEventListener('click',toggleTheme);
+document.addEventListener('input',function(ev){
+  var el=ev.target;
+  if(!el||!el.getAttribute||el.getAttribute('data-dir')!=='auto') return;
+  el.dir=dirForValue(el.value);
+},true);
 window.addEventListener('hashchange',route);
 window.addEventListener('popstate',route);
 if('scrollRestoration' in history){ try{ history.scrollRestoration='manual'; }catch(e){} }
