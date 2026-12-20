@@ -1454,7 +1454,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.20';
+var APP_VER='3.21';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -3224,8 +3224,8 @@ function pickLogoFile(cb){
 }
 function formLogoRowHTML(th){
   var src=formLogo(th);
-  return '<div style="margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:10px">'+
-    '<div style="font-size:12.5px;font-weight:800;margin-bottom:8px">شعار النموذج (اختياري)</div>'+
+  return '<div id="logoBlock" style="margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:10px">'+
+    '<div style="font-size:12.5px;font-weight:800;margin-bottom:8px">شعار النموذج والغلاف (اختياري)</div>'+
     '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">'+
       '<div style="width:60px;height:60px;border:1px dashed var(--line);border-radius:10px;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#fff">'+
         (src?('<img src="'+src+'" alt="" style="max-width:100%;max-height:100%">'):'<span class="small" style="font-size:10px">لا يوجد</span>')+
@@ -3251,6 +3251,12 @@ function formLogoRowHTML(th){
     ):'')+
     '<div class="small" style="margin-top:8px">اختار صورة من معرض الصور أو الملفات — بتظهر أعلى النموذج في الطباعة وPDF وWord، وبتتحفظ مع بيانات الرسالة.</div>'+
   '</div>';
+}
+function refreshLogoBlock(th){
+  var host=document.getElementById('logoBlock');
+  if(!host) return;
+  host.innerHTML=formLogoRowHTML(th);
+  wireFormLogo(th,function(){ refreshLogoBlock(th); });
 }
 function wireFormLogo(th,redraw){
   var pk=document.getElementById('logoPick');
@@ -3875,6 +3881,7 @@ function viewThesis(host){
     '<div class="fld"><label>العينة</label><input class="inp" id="m_sample" value="'+esc(th.meta.sample)+'" placeholder="٣٢٠ موظفاً في ٣ جهات"></div>'+
     '<div class="fld"><label>اللغة</label><select class="sel" id="m_lang"><option>عربي</option><option>إنجليزي</option></select></div>'+
     '<div class="fld"><label>نمط التوثيق</label><select class="sel" id="m_cite">'+STYLES.map(function(s){return '<option value="'+s+'"'+(s===(th.meta.cite||'APA')?' selected':'')+'>'+STYLE_LABEL[s]+'</option>'}).join('')+'</select></div></div>'+
+    formLogoRowHTML(th)+
     '<div class="actions"><button class="btn" id="build">'+ic('spark')+' '+(th.editing?'حفظ البيانات':'اقترح الهيكل وابدأ')+'</button></div>'+
     '<div class="hint">'+ic('shield')+' الهيكل مقترح حسب التخصص وتقدر تعدّل المباحث بعد كده. كل حاجة بتتحفظ على جهازك.</div></div>';
     if($('#m_degree')){
@@ -3882,6 +3889,7 @@ function viewThesis(host){
       var tog=function(){ if(dx) dx.style.display=(dsel.value==='__other')?'':'none'; };
       dsel.addEventListener('change',tog); tog();
     }
+    wireFormLogo(th,function(){ refreshLogoBlock(th); });
     $('#build').addEventListener('click',function(){
       th.meta.college=$('#m_college').value.trim(); th.meta.dept=$('#m_dept').value.trim();
       th.meta.spec=$('#m_spec').value.trim(); th.meta.title=$('#m_title').value.trim();
