@@ -597,6 +597,11 @@ html[data-theme="dark"] header.top{background:rgba(12,8,25,.93)}
 .tbar .btn{padding:8px 14px;font-size:12.5px}
 .tbar .btn.ghost{padding:7px 12px;font-size:12px}
 @media (max-width:560px){ .tbar{gap:6px;padding:8px} .tbar .btn{padding:7px 11px;font-size:12px} }
+
+/* ===== 3.18: جدول نموذج التحكيم ===== */
+.pdfdoc .pdf-tbl th,.pdfdoc .pdf-tbl td{border:1px solid #555;padding:6px 8px;text-align:center;line-height:1.7}
+.pdfdoc .pdf-tbl thead th{background:#f1f1f1;font-weight:700}
+.pdfdoc .pdf-tbl td:nth-child(2){text-align:right}
 </style>
 </head>
 <body>
@@ -1449,7 +1454,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.17';
+var APP_VER='3.18';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -1880,7 +1885,7 @@ function docxPar(text,o){
   return '<w:p><w:pPr><w:bidi/>'+spacing+jc+outline+'<w:rPr>'+runPr+'</w:rPr></w:pPr>'+
          '<w:r><w:rPr>'+runPr+'</w:rPr><w:t xml:space="preserve">'+xmlEsc(text)+'</w:t></w:r></w:p>';
 }
-function makeDocx(blocks){
+function makeDocx(blocks,logo){
   var body=blocks.map(function(b){
     if(b.t==='title') return docxPar(b.text,{sz:40,bold:true,center:true,spacing:'<w:spacing w:after="200"/>'});
     if(b.t==='sub') return docxPar(b.text,{sz:22,center:true,spacing:'<w:spacing w:after="320"/>'});
@@ -1889,12 +1894,26 @@ function makeDocx(blocks){
     if(b.t==='li') return docxPar('• '+b.text,{sz:24});
     return docxPar(b.text,{sz:24});
   }).join('');
+  var logoPar='',logoParts=[],logoRels='',logoCT='';
+  if(logo&&logo.bytes&&logo.bytes.length&&logo.w&&logo.h){
+    var lex=logo.ext||'png';
+    logoParts.push({name:'word/media/logo.'+lex,data:logo.bytes});
+    logoRels='<Relationship Id="rIdLogo" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/logo.'+lex+'"/>';
+    logoCT='<Default Extension="'+lex+'" ContentType="'+(lex==='png'?'image/png':'image/jpeg')+'"/>';
+    var lcy=Math.round(0.78*914400), lcx=Math.round(lcy*(+logo.w)/((+logo.h)||1));
+    logoPar='<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:after="160"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="'+lcx+'" cy="'+lcy+'"/><wp:docPr id="1" name="Logo"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="1" name="logo.'+lex+'"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="rIdLogo"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="'+lcx+'" cy="'+lcy+'"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>';
+  }
   var sect='<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/><w:bidi/><w:cols w:space="708"/></w:sectPr>';
-  var doc='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+body+sect+'</w:body></w:document>';
-  var ct='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>';
+  var doc='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>'+logoPar+body+sect+'</w:body></w:document>';
+  var ct='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'+logoCT+'</Types>';
   var rels='<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>';
   var enc=function(x){return new TextEncoder().encode(x);};
-  return zipStore([{name:'[Content_Types].xml',data:enc(ct)},{name:'_rels/.rels',data:enc(rels)},{name:'word/document.xml',data:enc(doc)}]);
+  var files=[{name:'[Content_Types].xml',data:enc(ct)},{name:'_rels/.rels',data:enc(rels)},{name:'word/document.xml',data:enc(doc)}];
+  if(logoParts.length){
+    files.push({name:'word/_rels/document.xml.rels',data:enc('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+logoRels+'</Relationships>')});
+    for(var li=0;li<logoParts.length;li++) files.push(logoParts[li]);
+  }
+  return zipStore(files);
 }
 function htmlToBlocks(html){
   var b=[], tmp=document.createElement('div'); tmp.innerHTML=html;
@@ -1924,9 +1943,9 @@ function exportWord(title,bodyHTML){
   if(!blocks.length){ toast('مفيش محتوى للتصدير'); return; }
   download(safeName(brandName(title||'مستند'))+'.docx', makeDocx(blocks), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
 }
-function exportDocx(title,blocks){
+function exportDocx(title,blocks,logo){
   if(!blocks||!blocks.length){ toast('مفيش محتوى للتصدير'); return; }
-  download(safeName(brandName(title||'مستند'))+'.docx', makeDocx(blocks), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  download(safeName(brandName(title||'مستند'))+'.docx', makeDocx(blocks,logo||null), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
 }
 function blocksToHTML(blocks){
   return (blocks||[]).map(function(b){
@@ -1944,6 +1963,7 @@ function printHTML(title,bodyHTML,noHeading){
   wrap.id='printdoc';
   wrap.innerHTML=((!noHeading&&title)?'<h1 class="doc-title">'+esc(title)+'</h1>':'')+bodyHTML;
   document.body.appendChild(wrap);
+  try{ fitFormLogo(wrap); }catch(e){}
   var cleanup=function(){
     var w=document.getElementById('printdoc'); if(w&&w.parentNode) w.parentNode.removeChild(w);
     document.documentElement.classList.remove('printing');
@@ -3065,7 +3085,7 @@ function coverTpl(th){
   var id=((th&&th.meta&&th.meta.cover)||'sadat');
   return COVER_TEMPLATES.filter(function(x){return x.id===id})[0]||COVER_TEMPLATES[0];
 }
-var SUP_ROLES=['مشرف رئيسي','مشرف مشارك','عضو'];
+var SUP_ROLES=['مشرف رئيسي','مشرف مشارك','عضو','ممتحن خارجي','ممتحن داخلي','رئيس اللجنة'];
 var SUP_TITLES=['أ.د.','أستاذ دكتور','د.','دكتور','أستاذ مساعد','أستاذ مشارك','مدرس مساعد',''];
 function supList(th){
   var m=(th&&th.meta)||{};
@@ -3128,6 +3148,312 @@ function supMoveMember(i,d){
   if(i<0||j<0||i>=arr.length||j>=arr.length) return;
   var t=arr[i]; arr[i]=arr[j]; arr[j]=t;
   save(); supRefreshBox();
+}
+/* ================= نموذج تحكيم الرسالة ================= */
+
+/* ---------------- form logo ---------------- */
+function formLogo(th){ th.meta=th.meta||{}; return th.meta.logo||''; }
+function logoImgHTML(th,mm){
+  var src=formLogo(th); if(!src) return '';
+  return '<div style="text-align:center;margin:0 0 8px"><img src="'+src+'" alt="" data-h="'+(mm||20)+'" style="height:'+(mm||20)+'mm;max-width:72mm;object-fit:contain"></div>';
+}
+function logoBytes(th){
+  var src=formLogo(th); if(!src) return null;
+  var m=/^data:([^;]+);base64,([\s\S]*)$/.exec(src); if(!m) return null;
+  var mime=m[1]||'image/png';
+  var ext=(mime.indexOf('jpeg')>=0||mime.indexOf('jpg')>=0)?'jpeg':'png';
+  try{ return {bytes:b64ToBytes(m[2]),ext:ext,w:(th.meta.logoW||600),h:(th.meta.logoH||300)}; }catch(e){ return null; }
+}
+function fitFormLogo(container){
+  if(!container) return;
+  var pages=container.querySelectorAll('.pdfpage'); if(!pages.length) return;
+  var pg=pages[0], body=pg.querySelector('.pg-body'), img=pg.querySelector('img');
+  if(!body||!img) return;
+  var tmp=null;
+  try{
+    if(!pg.getBoundingClientRect().height){
+      tmp=container.getAttribute('style')||'';
+      container.setAttribute('style','display:block;position:absolute;left:-12000px;top:0;width:688px;visibility:hidden');
+    }
+  }catch(e){}
+  var h=parseFloat(img.getAttribute('data-h')||'20')||20, guard=0;
+  img.style.height=h+'mm';
+  try{
+    while(body.scrollHeight>body.clientHeight+2 && h>9 && guard<14){ h-=2; img.style.height=h+'mm'; guard++; }
+  }catch(e){}
+  if(tmp!==null){ try{ if(tmp) container.setAttribute('style',tmp); else container.removeAttribute('style'); }catch(e){} }
+}
+function pickLogoFile(cb){
+  var inp=document.createElement('input');
+  inp.type='file'; inp.accept='image/*'; inp.style.position='fixed'; inp.style.left='-9999px';
+  document.body.appendChild(inp);
+  var done=function(){ try{ inp.parentNode.removeChild(inp); }catch(e){} };
+  inp.addEventListener('change',function(){
+    var f=inp.files&&inp.files[0]; if(!f){ done(); return; }
+    var fr=new FileReader();
+    fr.onerror=function(){ toast('مش قادر يقرأ الصورة — جرب صورة تانية'); done(); };
+    fr.onload=function(){
+      var im=new Image();
+      im.onerror=function(){ toast('الملف ده مش صورة — اختار صورة من المعرض'); done(); };
+      im.onload=function(){
+        try{
+          var MW=700,MH=700,sc=Math.min(1,MW/im.width,MH/im.height);
+          var w=Math.max(1,Math.round(im.width*sc)), h=Math.max(1,Math.round(im.height*sc));
+          var cv=document.createElement('canvas'); cv.width=w; cv.height=h;
+          var cx=cv.getContext('2d');
+          cx.fillStyle='#fff'; cx.fillRect(0,0,w,h); cx.drawImage(im,0,0,w,h);
+          var url=cv.toDataURL('image/png');
+          if(url.length>180000) url=cv.toDataURL('image/jpeg',0.86);
+          cb(url,w,h);
+        }catch(e){ toast('حصلت مشكلة في تجهيز الصورة'); }
+        done();
+      };
+      im.src=fr.result;
+    };
+    fr.readAsDataURL(f);
+  });
+  inp.click();
+}
+function formLogoRowHTML(th){
+  var src=formLogo(th);
+  return '<div style="margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:10px">'+
+    '<div style="font-size:12.5px;font-weight:800;margin-bottom:8px">شعار النموذج (اختياري)</div>'+
+    '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">'+
+      '<div style="width:60px;height:60px;border:1px dashed var(--line);border-radius:10px;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#fff">'+
+        (src?('<img src="'+src+'" alt="" style="max-width:100%;max-height:100%">'):'<span class="small" style="font-size:10px">لا يوجد</span>')+
+      '</div>'+
+      '<button class="btn ghost" id="logoPick" type="button">'+(src?'تغيير الشعار':'اختيار صورة')+'</button>'+
+      (src?'<button class="btn ghost" id="logoDel" type="button">حذف الشعار</button>':'')+
+    '</div>'+
+    '<div class="small" style="margin-top:8px">اختار صورة من معرض الصور أو الملفات — بتظهر أعلى النموذج في الطباعة وPDF وWord، وبتتحفظ مع بيانات الرسالة.</div>'+
+  '</div>';
+}
+function wireFormLogo(th,redraw){
+  var pk=document.getElementById('logoPick');
+  if(pk) pk.addEventListener('click',function(){
+    pickLogoFile(function(url,w,h){
+      th.meta=th.meta||{};
+      th.meta.logo=url; th.meta.logoW=w; th.meta.logoH=h;
+      save(); toast('الشعار اتضاف — هيظهر في النموذج'); redraw();
+    });
+  });
+  var dl=document.getElementById('logoDel');
+  if(dl) dl.addEventListener('click',function(){
+    th.meta=th.meta||{}; th.meta.logo=''; th.meta.logoW=0; th.meta.logoH=0;
+    save(); toast('الشعار اتشال'); redraw();
+  });
+}
+function examMeta(th){
+  th.meta=th.meta||{};
+  if(!th.meta.exam||typeof th.meta.exam!=='object'){
+    th.meta.exam={date:'',place:'',decision:'قبول الرسالة',grade:'',notes:'',items:{}};
+  }
+  var e=th.meta.exam;
+  if(e.decision===undefined) e.decision='قبول الرسالة';
+  if(!e.items||typeof e.items!=='object') e.items={};
+  return e;
+}
+var EXAM_GRADES=['','ممتاز','جيد جداً','جيد','مقبول','غير مُرضٍ'];
+/* ================= نموذج الموافقة على تشكيل لجنة الحكم ================= */
+function approvalMeta(th){
+  th.meta=th.meta||{};
+  if(!th.meta.approval||typeof th.meta.approval!=='object'){
+    th.meta.approval={name:'',faculty:'',sector:'',dept:'',dRegFaculty:'',dRegUniv:'',dFormation:'',
+      titleEn:'',pubTitle:'',pubJournal:'',pubDate:'',pubVol:'',pubPages:'',pubIssn:'',pubDoi:'',pubPublisher:'',pubIf:''};
+  }
+  return th.meta.approval;
+}
+function apvRow(k,v,ltr){
+  var vst=ltr?'direction:ltr;unicode-bidi:isolate;text-align:center':'text-align:right';
+  return '<tr><td style="width:38%;background:#f7f7f7;font-weight:700;text-align:right;padding:3px 7px;line-height:1.55;border:1px solid #666">'+esc(k)+'</td>'+
+    '<td style="'+vst+';padding:3px 7px;line-height:1.55;border:1px solid #666">'+esc(v||'')+'</td></tr>';
+}
+function approvalFormHTML(th){
+  var m=th.meta||{}, a=approvalMeta(th), g=docGeom(th), tpl=coverTpl(th);
+  var LOGO_MM=16;
+  var org=(m.uni||'').trim()||tpl.org;
+  var fac=a.faculty||m.college||'';
+  var dep=a.dept||m.dept||'';
+  var head=logoImgHTML(th,LOGO_MM)+'<div style="text-align:center;line-height:1.6">'+
+    (org?('<div style="font-size:16px;font-weight:800">'+esc(org)+'</div>'):'')+
+    (fac?('<div style="font-size:13px;font-weight:700">'+esc(fac)+'</div>'):'')+
+    (dep?('<div style="font-size:12.5px">'+esc(dep)+'</div>'):'')+'</div>'+
+    '<div style="text-align:center;margin:9px 0 5px"><span style="display:inline-block;border:1.6px solid #111;border-radius:6px;padding:5px 13px;font-size:14px;font-weight:800">نموذج الموافقة على تشكيل لجنة الحكم على رسالة دكتوراه</span></div>';
+  var t1='<div style="font-size:12.5px;font-weight:800;margin:7px 0 3px">١) بيانات المتقدم</div>'+
+    '<table class="pdf-tbl" style="width:100%;border-collapse:collapse;font-size:11.5px">'+
+    apvRow('الاسم',a.name||m.student)+
+    apvRow('الكلية / المعهد',fac)+
+    apvRow('القطاع العلمي',a.sector)+
+    apvRow('القسم العلمي',dep)+
+    '</table>';
+  var t2='<div style="font-size:12.5px;font-weight:800;margin:7px 0 3px">٢) موافقات التسجيل والتشكيل</div>'+
+    '<table class="pdf-tbl" style="width:100%;border-collapse:collapse;font-size:12px">'+
+    apvRow('تاريخ موافقة مجلس الكلية على التسجيل',a.dRegFaculty,1)+
+    apvRow('تاريخ موافقة مجلس الجامعة على التسجيل',a.dRegUniv,1)+
+    apvRow('تاريخ موافقة مجلس الكلية على تشكيل اللجنة',a.dFormation,1)+
+    '</table>';
+  var t3='<div style="font-size:12.5px;font-weight:800;margin:7px 0 3px">٣) عنوان الرسالة</div>'+
+    '<table class="pdf-tbl" style="width:100%;border-collapse:collapse;font-size:12px">'+
+    apvRow('العنوان بالعربية',m.title)+
+    apvRow('العنوان بالإنجليزية',a.titleEn,1)+
+    '</table>';
+  var t4='<div style="font-size:12.5px;font-weight:800;margin:7px 0 3px">٤) بيانات البحث المنشور المستخلص من الرسالة</div>'+
+    '<table class="pdf-tbl" style="width:100%;border-collapse:collapse;font-size:12px">'+
+    apvRow('عنوان البحث',a.pubTitle,1)+
+    apvRow('المجلة',a.pubJournal,1)+
+    apvRow('تاريخ النشر',a.pubDate,1)+
+    apvRow('المجلد / العدد',a.pubVol,1)+
+    apvRow('الصفحات',a.pubPages,1)+
+    apvRow('ISSN المطبوع',a.pubIssn,1)+
+    apvRow('DOI',a.pubDoi,1)+
+    apvRow('الناشر',a.pubPublisher,1)+
+    apvRow('معامل التأثير (Clarivate)',a.pubIf,1)+
+    '</table>';
+  var t5='<div style="margin-top:7px;font-size:11px;line-height:1.7">'+
+    '<b>المرفقات المطلوبة:</b> تقرير مطبوع بمعامل التأثير من ISI أو Scopus · صورة ضوئية من البحث المنشور · خطاب قبول النشر.</div>';
+  var sign='<div style="margin-top:auto;padding-top:14px;display:flex;justify-content:space-between;gap:18px;font-size:12px">'+
+    '<div style="text-align:center;flex:1">عميد الكلية<div style="margin-top:20px;border-top:1px solid #555;padding-top:4px">....................................</div></div>'+
+    '<div style="text-align:center;flex:1">المشرف الرئيسي<div style="margin-top:20px;border-top:1px solid #555;padding-top:4px">....................................</div></div>'+
+    '</div>';
+  return '<div class="pdfpage"><div class="pg-body" style="top:'+Math.round(g.padTop)+'px;left:'+Math.round(g.padSide)+'px;right:'+Math.round(g.padSide)+'px;bottom:'+Math.round(g.padTop)+'px;'+bodyStyle(g)+'display:flex;flex-direction:column">'+
+    '<div>'+head+t1+t2+t3+t4+t5+'</div>'+sign+'</div></div>';
+}
+function approvalBlocks(th){
+  var m=th.meta||{}, a=approvalMeta(th), tpl=coverTpl(th);
+  var org=(m.uni||'').trim()||tpl.org, fac=a.faculty||m.college||'', dep=a.dept||m.dept||'';
+  var b=[];
+  if(org) b.push({t:'sub',text:org});
+  if(fac) b.push({t:'sub',text:fac});
+  if(dep) b.push({t:'sub',text:dep});
+  b.push({t:'title',text:'نموذج الموافقة على تشكيل لجنة الحكم على رسالة دكتوراه'});
+  b.push({t:'h2',text:'١) بيانات المتقدم'});
+  [['الاسم',a.name||m.student],['الكلية / المعهد',fac],['القطاع العلمي',a.sector],['القسم العلمي',dep]].forEach(function(r){ b.push({t:'p',text:r[0]+': '+(r[1]||'')}); });
+  b.push({t:'h2',text:'٢) موافقات التسجيل والتشكيل'});
+  [['تاريخ موافقة مجلس الكلية على التسجيل',a.dRegFaculty],['تاريخ موافقة مجلس الجامعة على التسجيل',a.dRegUniv],['تاريخ موافقة مجلس الكلية على تشكيل اللجنة',a.dFormation]].forEach(function(r){ b.push({t:'p',text:r[0]+': '+(r[1]||'')}); });
+  b.push({t:'h2',text:'٣) عنوان الرسالة'});
+  b.push({t:'p',text:'العنوان بالعربية: '+(m.title||'')});
+  b.push({t:'p',text:'العنوان بالإنجليزية: '+(a.titleEn||'')});
+  b.push({t:'h2',text:'٤) بيانات البحث المنشور المستخلص من الرسالة'});
+  [['عنوان البحث',a.pubTitle],['المجلة',a.pubJournal],['تاريخ النشر',a.pubDate],['المجلد / العدد',a.pubVol],['الصفحات',a.pubPages],['ISSN المطبوع',a.pubIssn],['DOI',a.pubDoi],['الناشر',a.pubPublisher],['معامل التأثير (Clarivate)',a.pubIf]].forEach(function(r){ b.push({t:'p',text:r[0]+': '+(r[1]||'')}); });
+  b.push({t:'p',text:'المرفقات المطلوبة: تقرير مطبوع بمعامل التأثير من ISI أو Scopus · صورة ضوئية من البحث المنشور · خطاب قبول النشر.'});
+  b.push({t:'p',text:'عميد الكلية: ....................    المشرف الرئيسي: ....................'});
+  return b;
+}
+function examItems(th){
+  var out=[];
+  (th.outline||[]).forEach(function(c,ci){
+    out.push({key:'c'+ci,label:c.title||('الفصل '+(ci+1)),level:1});
+    (c.sections||[]).forEach(function(sec,si){
+      out.push({key:'c'+ci+'s'+si,label:sec.title||('مبحث '+(si+1)),level:2});
+    });
+  });
+  return out;
+}
+function examItemsTableHTML(th,items,from,to){
+  var e=examMeta(th);
+  var rows='';
+  for(var i=from;i<to;i++){
+    var it=items[i], st=e.items[it.key]||{};
+    rows+='<tr'+(it.level===1?' style="background:#fafafa;font-weight:700"':'')+'>'+
+      '<td style="width:32px">'+arNum(i+1)+'</td>'+
+      '<td style="text-align:right'+(it.level===2?';padding-inline-start:22px':'')+'">'+esc(it.label)+'</td>'+
+      '<td style="width:92px">'+esc(st.grade||'')+'</td>'+
+      '<td style="width:150px">'+esc(st.note||'')+'</td></tr>';
+  }
+  return '<table class="pdf-tbl" style="width:100%;border-collapse:collapse;font-size:12px">'+
+    '<thead><tr><th style="width:32px">م</th><th>البند</th><th style="width:92px">الدرجة</th><th style="width:150px">ملاحظات</th></tr></thead>'+
+    '<tbody>'+rows+'</tbody></table>';
+}
+function examFormHTML(th){
+  var m=th.meta||{}, e=examMeta(th), g=docGeom(th);
+  var comm=supSorted(th);
+  var tpl=coverTpl(th);
+  var org=(m.uni||'').trim()||tpl.org;
+  var rows=comm.length?comm.map(function(sp,i){
+    return '<tr><td style="width:34px">'+arNum(i+1)+'</td><td>'+esc(supFull(sp))+'</td><td style="width:96px">'+esc(sp.role||'')+'</td><td style="width:110px"></td></tr>';
+  }).join(''):'<tr><td colspan="4" style="color:#777">لا يوجد أعضاء مسجلون — ضيفهم من «تعديل» في بيانات الرسالة.</td></tr>';
+  var head=logoImgHTML(th,20)+'<div style="text-align:center;line-height:1.7">'+
+    (org?('<div style="font-size:17px;font-weight:800">'+esc(org)+'</div>'):'')+
+    (m.college?('<div style="font-size:14px;font-weight:700">كلية '+esc(m.college)+'</div>'):'')+
+    (m.dept?('<div style="font-size:12.5px">قسم '+esc(m.dept)+'</div>'):'')+
+    '</div>'+
+    '<div style="text-align:center;margin:14px 0 4px"><span style="display:inline-block;border:1.6px solid #111;border-radius:6px;padding:6px 18px;font-size:16px;font-weight:800">نموذج تحكيم رسالة علمية</span></div>';
+  var data='<div style="margin-top:20px;font-size:13.5px;line-height:2.15">'+
+    '<div><b>عنوان البحث:</b> '+esc(m.title||'—')+'</div>'+
+    '<div><b>اسم الباحث:</b> '+esc(m.student||'—')+' &nbsp;·&nbsp; <b>الدرجة:</b> '+esc(m.degree||'—')+' &nbsp;·&nbsp; <b>التخصص:</b> '+esc(m.spec||'—')+'</div>'+
+    '<div><b>تاريخ المناقشة:</b> '+esc(e.date||'—')+' &nbsp;·&nbsp; <b>مكان المناقشة:</b> '+esc(e.place||'—')+'</div>'+
+    '</div>';
+  var table='<div style="margin-top:18px"><div style="font-size:13.5px;font-weight:700;margin-bottom:8px">أعضاء لجنة التحكيم والمناقشة</div>'+
+    '<table class="pdf-tbl" style="width:100%;border-collapse:collapse;font-size:12.5px">'+
+    '<thead><tr><th style="width:34px">م</th><th>الاسم</th><th style="width:96px">الصفة في اللجنة</th><th style="width:110px">التوقيع</th></tr></thead>'+
+    '<tbody>'+rows+'</tbody></table></div>';
+  var dec='<div style="margin-top:20px;font-size:13.5px;line-height:2.2">'+
+    '<div><b>قرار اللجنة:</b> '+esc(e.decision||'—')+'</div>'+
+    '<div><b>التقدير:</b> '+esc(e.grade||'—')+'</div>'+
+    '</div>';
+  var notesBox='<div style="margin-top:20px;border:1px solid #777;border-radius:6px;padding:10px 12px;min-height:150px">'+
+    '<div style="font-size:12px;color:#444">ملاحظات اللجنة وأسباب القرار</div>'+
+    '<div style="font-size:13px;line-height:2;margin-top:6px">'+esc(e.notes||'')+'</div></div>';
+  var sign='<div style="margin-top:auto;padding-top:40px;display:flex;justify-content:space-between;gap:18px;font-size:12.5px">'+
+    '<div style="text-align:center;flex:1">رئيس اللجنة<div style="margin-top:22px;border-top:1px solid #555;padding-top:4px">....................................</div></div>'+
+    '<div style="text-align:center;flex:1">مقرر القسم<div style="margin-top:22px;border-top:1px solid #555;padding-top:4px">....................................</div></div>'+
+    '<div style="text-align:center;flex:1">التاريخ<div style="margin-top:22px;border-top:1px solid #555;padding-top:4px">'+esc(e.date||'................')+'</div></div>'+
+    '</div>';
+  var pageStyle='top:'+Math.round(g.padTop)+'px;left:'+Math.round(g.padSide)+'px;right:'+Math.round(g.padSide)+'px;bottom:'+Math.round(g.padTop)+'px;'+bodyStyle(g);
+  var p1='<div class="pdfpage"><div class="pg-body" style="'+pageStyle+'display:flex;flex-direction:column">'+
+    '<div>'+head+data+table+dec+notesBox+'</div>'+sign+'</div></div>';
+  /* صفحة/صفحات حكم لجنة الإشراف على بنود الرسالة */
+  var items=examItems(th);
+  if(!items.length) return p1;
+  var PER=16, pages=[];
+  for(var i=0;i<items.length;i+=PER) pages.push([i,Math.min(items.length,i+PER)]);
+  var out=p1;
+  pages.forEach(function(rg,pi){
+    var ttl=pi===0?'حكم لجنة الإشراف على بنود الرسالة':'حكم لجنة الإشراف على بنود الرسالة (تابع)';
+    out+='<div class="pdfpage"><div class="pg-body" style="'+pageStyle+'display:flex;flex-direction:column">'+
+      '<div style="text-align:center;font-size:13px;font-weight:700;margin-bottom:4px">'+esc((m.uni||'').trim()||coverTpl(th).org)+'</div>'+
+      '<div style="text-align:center;font-size:12px;margin-bottom:10px">'+esc(m.college?('كلية '+m.college):'')+(m.dept?(' — قسم '+m.dept):'')+'</div>'+
+      '<div style="text-align:center;margin-bottom:10px"><span style="display:inline-block;border:1.4px solid #111;border-radius:6px;padding:4px 14px;font-size:14px;font-weight:800">'+ttl+'</span></div>'+
+      '<div style="font-size:12.5px;margin-bottom:8px"><b>عنوان البحث:</b> '+esc(m.title||'—')+'</div>'+
+      examItemsTableHTML(th,items,rg[0],rg[1])+
+      (pi===pages.length-1?('<div style="margin-top:auto;padding-top:34px;display:flex;justify-content:space-between;gap:18px;font-size:12px">'+
+        '<div style="text-align:center;flex:1">المشرف الرئيسي<div style="margin-top:20px;border-top:1px solid #555;padding-top:4px">....................................</div></div>'+
+        '<div style="text-align:center;flex:1">رئيس القسم<div style="margin-top:20px;border-top:1px solid #555;padding-top:4px">....................................</div></div>'+
+        '<div style="text-align:center;flex:1">التاريخ<div style="margin-top:20px;border-top:1px solid #555;padding-top:4px">'+esc(e.date||'................')+'</div></div></div>'):'')+
+      '</div></div>';
+  });
+  return out;
+}
+function examBlocks(th){
+  var m=th.meta||{}, e=examMeta(th), comm=supSorted(th), tpl=coverTpl(th);
+  var org=(m.uni||'').trim()||tpl.org;
+  var b=[];
+  if(org) b.push({t:'sub',text:org});
+  if(m.college) b.push({t:'sub',text:'كلية '+m.college});
+  if(m.dept) b.push({t:'sub',text:'قسم '+m.dept});
+  b.push({t:'title',text:'نموذج تحكيم رسالة علمية'});
+  b.push({t:'p',text:'عنوان البحث: '+(m.title||'—')});
+  b.push({t:'p',text:'اسم الباحث: '+(m.student||'—')+' · الدرجة: '+(m.degree||'—')+' · التخصص: '+(m.spec||'—')});
+  b.push({t:'p',text:'تاريخ المناقشة: '+(e.date||'—')+' · مكان المناقشة: '+(e.place||'—')});
+  b.push({t:'h2',text:'أعضاء لجنة التحكيم والمناقشة'});
+  comm.forEach(function(sp,i){
+    b.push({t:'li',text:arNum(i+1)+'. '+supFull(sp)+(sp.role?(' — '+sp.role):'')+' ..........'});
+  });
+  var its=examItems(th), ex=examMeta(th);
+  if(its.length){
+    b.push({t:'h2',text:'حكم لجنة الإشراف على بنود الرسالة'});
+    its.forEach(function(it,i){
+      var st=(ex.items||{})[it.key]||{};
+      b.push({t:'li',text:arNum(i+1)+'. '+it.label+'  —  الدرجة: '+(st.grade||'..........')+(st.note?('  —  ملاحظات: '+st.note):'')});
+    });
+  }
+  b.push({t:'h2',text:'القرار'});
+  b.push({t:'p',text:'قرار اللجنة: '+(e.decision||'—')});
+  b.push({t:'p',text:'التقدير: '+(e.grade||'—')});
+  if(e.notes) b.push({t:'h2',text:'ملاحظات اللجنة وأسباب القرار'});
+  if(e.notes) b.push({t:'p',text:e.notes});
+  b.push({t:'p',text:'رئيس اللجنة: ....................    مقرر القسم: ....................    التاريخ: '+(e.date||'................')});
+  return b;
 }
 function minPagesPanelHTML(minP,curP,wpp){
   var pct=Math.min(100,Math.round(curP/minP*100));
@@ -3574,6 +3900,8 @@ function viewThesis(host){
   '<button class="btn ghost" id="covprev">الغلاف</button>'+
   '<button class="btn ghost" id="thfind">بحث في الرسالة</button>'+
   '<button class="btn ghost" id="fmtgo">تنسيق الرسالة</button>'+
+  '<button class="btn ghost" id="examgo">نموذج التحكيم</button>'+
+  '<button class="btn ghost" id="apvgo">نموذج التشكيل</button>'+
   '<span class="sep"></span>'+
   '<button class="btn ghost" id="saveproj">حفظ في شغلي</button>'+
   '<a class="btn ghost" href="#/works">شغلي المحفوظ</a>'+
@@ -3743,6 +4071,119 @@ function wireThesis(host,th){
         if(mn) msg+= (doc.total>=mn? (' · وصلت للحد الأدنى '+arNum(mn)+' ✓') : (' · أقل من الحد الأدنى '+arNum(mn)+' صفحة'));
         toast(msg+' — في نافذة الطباعة اختار «حفظ كـPDF»',5600);
       })();
+      return;
+    }
+    if(t.id==='apvgo'){
+      var thA=T(), aA=approvalMeta(thA);
+      var box6=$('#thmodal');
+      var flds=[['a_name','الاسم',aA.name||thA.meta.student||''],['a_faculty','الكلية / المعهد',aA.faculty||thA.meta.college||''],
+        ['a_sector','القطاع العلمي',aA.sector],['a_dept','القسم العلمي',aA.dept||thA.meta.dept||''],
+        ['a_dRegFaculty','تاريخ موافقة الكلية على التسجيل',aA.dRegFaculty],['a_dRegUniv','تاريخ موافقة الجامعة على التسجيل',aA.dRegUniv],
+        ['a_dFormation','تاريخ موافقة الكلية على التشكيل',aA.dFormation],['a_titleEn','عنوان الرسالة بالإنجليزية',aA.titleEn],
+        ['a_pubTitle','عنوان البحث المنشور',aA.pubTitle],['a_pubJournal','المجلة',aA.pubJournal],['a_pubDate','تاريخ النشر',aA.pubDate],
+        ['a_pubVol','المجلد / العدد',aA.pubVol],['a_pubPages','الصفحات',aA.pubPages],['a_pubIssn','ISSN المطبوع',aA.pubIssn],
+        ['a_pubDoi','DOI',aA.pubDoi],['a_pubPublisher','الناشر',aA.pubPublisher],['a_pubIf','معامل التأثير (Clarivate)',aA.pubIf]];
+      var map={a_name:'name',a_faculty:'faculty',a_sector:'sector',a_dept:'dept',a_dRegFaculty:'dRegFaculty',a_dRegUniv:'dRegUniv',
+        a_dFormation:'dFormation',a_titleEn:'titleEn',a_pubTitle:'pubTitle',a_pubJournal:'pubJournal',a_pubDate:'pubDate',
+        a_pubVol:'pubVol',a_pubPages:'pubPages',a_pubIssn:'pubIssn',a_pubDoi:'pubDoi',a_pubPublisher:'pubPublisher',a_pubIf:'pubIf'};
+      box6.innerHTML='<div style="position:fixed;inset:0;background:rgba(10,6,25,.62);z-index:130;overflow:auto;padding:14px 10px">'+
+        '<div style="max-width:640px;margin:0 auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:16px">'+
+        '<h3 style="font-size:14px;font-weight:800;margin:0 0 10px">نموذج الموافقة على تشكيل لجنة الحكم</h3>'+
+        flds.map(function(f,i){
+          var half=(i%2===0);
+          var LTR={a_titleEn:1,a_pubTitle:1,a_pubJournal:1,a_pubVol:1,a_pubPages:1,a_pubIssn:1,a_pubDoi:1,a_pubPublisher:1,a_pubIf:1};
+          var lt=LTR[f[0]]?' dir="ltr" style="direction:ltr;text-align:left"':'';
+          return (half?'<div class="frow">':'')+'<div class="fld" style="flex:1 1 180px"><label>'+esc(f[1])+'</label><input class="inp" data-apv="'+f[0]+'"'+lt+' value="'+esc(f[2]||'')+'"></div>'+(half?'':'</div>');
+        }).join('')+
+        formLogoRowHTML(thA)+'<div class="actions" style="margin-top:12px"><button class="btn" id="apv_pdf">معاينة وطباعة PDF</button><button class="btn ghost" id="apv_word">Word</button><button class="btn ghost" id="apv_close">اقفل</button></div>'+
+        '<div id="apv_prev" style="margin-top:12px"></div></div></div>';
+      var saveApv=function(){
+        Array.prototype.forEach.call(document.querySelectorAll('[data-apv]'),function(el){
+          var k=map[el.getAttribute('data-apv')]; if(k) aA[k]=el.value;
+        });
+        save();
+      };
+      Array.prototype.forEach.call(document.querySelectorAll('[data-apv]'),function(el){
+        el.addEventListener('input',function(){ saveApv(); });
+      });
+      var drawApv=function(){ saveApv(); var h=$('#apv_prev'); if(h){
+        h.innerHTML=previewScaledHTML(approvalFormHTML(T()),Math.min(window.innerWidth-80,600));
+        try{ fitFormLogo(h); }catch(e){}
+        if(document.fonts&&document.fonts.ready&&document.fonts.ready.then){ document.fonts.ready.then(function(){ try{ fitFormLogo(h); }catch(e){} }); }
+      } };
+      setTimeout(drawApv,200);
+      wireFormLogo(thA,function(){ var b=document.getElementById('apvgo'); if(b) b.click(); });
+      if($('#apv_close')) $('#apv_close').addEventListener('click',function(){ box6.innerHTML=''; });
+      if($('#apv_pdf')) $('#apv_pdf').addEventListener('click',function(){ saveApv(); printHTML('', '<div class="pdfdoc">'+approvalFormHTML(T())+'</div>', true); });
+      if($('#apv_word')) $('#apv_word').addEventListener('click',function(){ saveApv(); exportDocx('نموذج تشكيل لجنة الحكم', approvalBlocks(T()), logoBytes(T())); });
+      return;
+    }
+    if(t.id==='examgo'){
+      var thE=T(), eE=examMeta(thE);
+      var box5=$('#thmodal');
+      box5.innerHTML='<div style="position:fixed;inset:0;background:rgba(10,6,25,.62);z-index:130;overflow:auto;padding:14px 10px">'+
+        '<div style="max-width:640px;margin:0 auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:16px">'+
+        '<h3 style="font-size:14px;font-weight:800;margin:0 0 10px">نموذج التحكيم</h3>'+
+        '<div class="frow"><div class="fld"><label>تاريخ المناقشة</label><input class="inp" id="ex_date" value="'+esc(eE.date||'')+'" placeholder="٢٠٢٦/٥/١٢"></div>'+
+        '<div class="fld"><label>مكان المناقشة</label><input class="inp" id="ex_place" value="'+esc(eE.place||'')+'" placeholder="قاعة المناقشات — الدور الثالث"></div></div>'+
+        '<div class="frow"><div class="fld"><label>قرار اللجنة</label><select class="sel" id="ex_dec">'+
+          ['قبول الرسالة','قبول الرسالة بعد إجراء التعديلات','إعادة المناقشة','رفض الرسالة'].map(function(x){return '<option value="'+esc(x)+'"'+(eE.decision===x?' selected':'')+'>'+esc(x)+'</option>'}).join('')+
+        '</select></div>'+
+        '<div class="fld"><label>التقدير</label><select class="sel" id="ex_grade">'+
+          ['','ممتاز','جيد جداً','جيد','مقبول'].map(function(x){return '<option value="'+esc(x)+'"'+(eE.grade===x?' selected':'')+'>'+(x?esc(x):'— بدون —')+'</option>'}).join('')+
+        '</select></div></div>'+
+        '<div class="fld wide" style="margin-top:8px"><label>ملاحظات (اختياري)</label><input class="inp" id="ex_notes" value="'+esc(eE.notes||'')+'"></div>'+
+        (function(){
+          var its=examItems(thE);
+          if(!its.length) return '<div class="small" style="margin-top:12px">مفيش فصول في الرسالة لسه — ضيف فصول الأول عشان تظهر بنود الحكم.</div>';
+          var rows=its.map(function(it,i){
+            var st=(eE.items||{})[it.key]||{};
+            return '<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;'+(it.level===2?'padding-inline-start:14px':'')+'">'+
+              '<div style="flex:1 1 auto;font-size:12px;font-weight:'+(it.level===1?'800':'500')+'">'+arNum(i+1)+'. '+esc(it.label)+'</div>'+
+              '<select class="sel" data-exg="'+it.key+'" style="width:104px;flex:0 0 auto"><option value="">—</option>'+
+                EXAM_GRADES.slice(1).map(function(gr){return '<option value="'+esc(gr)+'"'+(st.grade===gr?' selected':'')+'>'+esc(gr)+'</option>'}).join('')+
+              '</select></div>';
+          }).join('');
+          return '<div style="margin-top:14px"><div style="font-size:12.5px;font-weight:800;margin-bottom:8px">حكم لجنة الإشراف على بنود الرسالة</div>'+
+            '<div style="max-height:230px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:10px">'+rows+'</div>'+
+            '<div class="small" style="margin-top:6px">اختار درجة لكل بند. البنود بتتحدّث لوحدها من فصول ومباحث الرسالة.</div></div>';
+        })()+
+        formLogoRowHTML(thE)+'<div class="actions" style="margin-top:12px"><button class="btn" id="ex_pdf">معاينة وطباعة PDF</button><button class="btn ghost" id="ex_word">Word</button><button class="btn ghost" id="ex_close">اقفل</button></div>'+
+        '<div id="ex_prev" style="margin-top:12px"></div></div></div>';
+      var saveExam=function(){
+        eE.date=($('#ex_date')||{}).value||''; eE.place=($('#ex_place')||{}).value||'';
+        eE.decision=($('#ex_dec')||{}).value||''; eE.grade=($('#ex_grade')||{}).value||'';
+        eE.notes=($('#ex_notes')||{}).value||''; save();
+      };
+      ['ex_date','ex_place','ex_notes'].forEach(function(k){ var el=document.getElementById(k); if(el) el.addEventListener('input',saveExam); });
+      ['ex_dec','ex_grade'].forEach(function(k){ var el=document.getElementById(k); if(el) el.addEventListener('change',saveExam); });
+      Array.prototype.forEach.call(document.querySelectorAll('[data-exg]'),function(sel){
+        sel.addEventListener('change',function(){
+          eE.items=eE.items||{};
+          var k=this.getAttribute('data-exg');
+          eE.items[k]=eE.items[k]||{};
+          eE.items[k].grade=this.value;
+          save(); drawPrev();
+        });
+      });
+      var drawPrev=function(){
+        saveExam();
+        var box=$('#ex_prev');
+        box.innerHTML=previewScaledHTML(examFormHTML(T()),Math.min(window.innerWidth-80,600));
+        try{ fitFormLogo(box); }catch(e){}
+        if(document.fonts&&document.fonts.ready&&document.fonts.ready.then){ document.fonts.ready.then(function(){ try{ fitFormLogo(box); }catch(e){} }); }
+      };
+      setTimeout(drawPrev,200);
+      wireFormLogo(thE,function(){ var b=document.getElementById('examgo'); if(b) b.click(); });
+      if($('#ex_close')) $('#ex_close').addEventListener('click',function(){ box5.innerHTML=''; });
+      if($('#ex_pdf')) $('#ex_pdf').addEventListener('click',function(){
+        saveExam();
+        printHTML('', '<div class="pdfdoc">'+examFormHTML(T())+'</div>', true);
+      });
+      if($('#ex_word')) $('#ex_word').addEventListener('click',function(){
+        saveExam();
+        exportDocx('نموذج التحكيم', examBlocks(T()), logoBytes(T()));
+      });
       return;
     }
     if(t.id==='fmtgo'){
