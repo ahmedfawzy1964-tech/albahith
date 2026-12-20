@@ -1449,7 +1449,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.11';
+var APP_VER='3.12';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -3048,7 +3048,7 @@ function fmtEditorHTML(pfx,th){
 function wireFmt(pfx,getTh,after){
   var th=getTh(); if(!th) return;
   th.meta.fmt=th.meta.fmt||{};
-  var set=function(k,v){ th.meta.fmt[k]=v; save(); if(after) after(); };
+  var set=function(k,v){ th.meta.fmt[k]=v; save(); __pgCache={key:'',val:null}; if(after) after(); };
   ['body','head','lh','margin','indent'].forEach(function(k){
     var el=document.getElementById(pfx+k); if(!el) return;
     el.addEventListener('change',function(){ var v=parseFloat(this.value); if(isNaN(v)) return; set(k,v); });
@@ -3092,6 +3092,13 @@ function blockHTML(b){
   if(b.t==='h2') return '<h2>'+esc(b.text)+'</h2>';
   if(b.t==='li') return '<p class="li">'+esc(b.text)+'</p>';
   return '<p>'+esc(b.text)+'</p>';
+}
+function previewScaledHTML(innerHTML,maxW){
+  var max=(maxW||Math.min(window.innerWidth-88,620));
+  var sc=Math.min(1,max/688);
+  var w=Math.round(688*sc), h=Math.round(1002*sc);
+  return '<div style="width:'+w+'px;height:'+h+'px;overflow:hidden;background:#fff;border-radius:10px;margin:0 auto;position:relative;box-shadow:0 8px 26px -14px rgba(0,0,0,.45)">'+
+    '<div class="pdfdoc" style="position:absolute;top:0;right:0;transform:scale('+sc+');transform-origin:top right;width:688px">'+innerHTML+'</div></div>';
 }
 function pgHost(g){
   var old=document.getElementById('pgmeasure-wrap'); if(old&&old.parentNode) old.parentNode.removeChild(old);
@@ -3591,6 +3598,7 @@ function wireThesis(host,th){
   var T=function(){ return S.thesis || th; };
   host.addEventListener('click',function(ev){
     var t=ev.target;
+    if(t&&t.closest){ var bt=t.closest('button,a'); if(bt) t=bt; }
     var secEl=t.closest('.sec');
     if(t.closest('.sec-h')&&secEl){ secEl.classList.toggle('open'); return; }
     var st=t.closest('[data-st]');
@@ -3640,11 +3648,30 @@ function wireThesis(host,th){
       return;
     }
     if(t.id==='fmtgo'){
-      var o3=$('#thout'); if(!o3) return;
-      o3.innerHTML='<div class="panel"><h3 style="font-size:13px;font-weight:800;margin-bottom:10px">تنسيق الرسالة العلمية</h3>'+
-        fmtEditorHTML('fm_',T())+'<div class="actions"><button class="mini" id="fmtclose">اقفل</button></div></div>';
-      wireFmt('fm_',T,function(){ render(); });
-      if($('#fmtclose')) $('#fmtclose').addEventListener('click',function(){ o3.innerHTML=''; });
+      var box4=$('#thmodal'); if(!box4) return;
+      box4.innerHTML='<div style="position:fixed;inset:0;background:rgba(10,6,25,.62);z-index:130;overflow:auto;padding:14px">'+
+        '<div style="max-width:640px;margin:0 auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:16px">'+
+        '<h3 style="font-size:14px;font-weight:800;margin:0 0 10px">تنسيق الرسالة العلمية</h3>'+
+        fmtEditorHTML('fm_',T())+
+        '<div class="actions" style="margin-top:12px"><button class="btn" id="fmtclose">تم</button><button class="btn ghost" id="fmtpreview">معاينة صفحة</button></div>'+
+        '<div id="fmtprev"></div></div></div>';
+      wireFmt('fm_',T,function(){
+        __pgCache={key:'',val:null};
+        var pr=$('#fmtprev'); if(pr) pr.innerHTML='';
+        toast('اتحفظ التنسيق — التصدير الجاي هيتطبق عليه',3200);
+      });
+      if($('#fmtclose')) $('#fmtclose').addEventListener('click',function(){ box4.innerHTML=''; render(); });
+      if($('#fmtpreview')) $('#fmtpreview').addEventListener('click',function(){
+        var pr=$('#fmtprev'); pr.innerHTML='<div class="small">بجهّز المعاينة…</div>';
+        buildThesisDoc(T()).then(function(d){
+          if(!d){ pr.innerHTML='<div class="small">اكتب مبحث واحد الأول.</div>'; return; }
+          var first=document.createElement('div'); first.innerHTML=d.html;
+          var pg=first.querySelectorAll('.pdfpage');
+          var pick=pg[Math.min(2,pg.length-1)]||pg[0];
+          pr.innerHTML='<div style="margin-top:12px">'+previewScaledHTML(pick.outerHTML,Math.min(window.innerWidth-80,600))+'</div>'+
+            '<div class="small" style="margin-top:6px">دي معاينة صفحة من المتن بالتنسيق الحالي.</div>';
+        });
+      });
       return;
     }
     if(t.id==='thfind'){ var fb=$('#thfindbox'); if(fb){ fb.style.display=(fb.style.display==='none'?'':'none'); if(fb.style.display!=='none'&&$('#thq')) $('#thq').focus(); } return; }
@@ -3679,11 +3706,14 @@ function wireThesis(host,th){
     }
     if(t.id==='covprev'){
       var box3=$('#thmodal');
-      var sc=Math.min(1,(window.innerWidth-70)/688);
-      box3.innerHTML='<div style="position:fixed;inset:0;background:rgba(10,6,25,.6);z-index:120;overflow:auto;padding:16px 0">'+
-        '<div style="width:'+Math.round(688*sc)+'px;margin:0 auto;background:#fff;border-radius:10px;padding:8px">'+
-        '<div class="pdfdoc" style="transform:scale('+sc+');transform-origin:top left;width:688px;height:'+Math.round(1002*sc)+'px;overflow:hidden">'+coverHTML(T())+'</div>'+
-        '<div class="actions" style="margin-top:8px"><button class="btn" id="covclose">اقفل</button><button class="btn ghost" id="covpdf">نزّل الرسالة PDF</button></div></div></div>';
+      box3.innerHTML='<div style="position:fixed;inset:0;background:rgba(10,6,25,.62);z-index:130;overflow:auto;padding:14px 10px">'+
+        '<div style="max-width:720px;margin:0 auto;padding-bottom:26px">'+
+        '<div id="covholder">'+previewScaledHTML(coverHTML(T()))+'</div>'+
+        '<div class="actions" style="margin-top:12px;justify-content:center"><button class="btn" id="covclose">اقفل</button><button class="btn ghost" id="covpdf">نزّل الرسالة PDF</button></div>'+
+        '<div class="small" style="text-align:center;margin-top:6px">دي معاينة الغلاف اللي هيتصدّر. تقدر تغيّر بيانات الغلاف من «تعديل» في بيانات الرسالة.</div></div></div>';
+      var redrawCover=function(){ var h=$('#covholder'); if(h) h.innerHTML=previewScaledHTML(coverHTML(T())); };
+      try{ if(document.fonts&&document.fonts.load){ document.fonts.load('700 22px Amiri').then(function(){ return document.fonts.load('16px Amiri'); }).then(redrawCover).catch(function(){}); } }catch(e){}
+      setTimeout(redrawCover,300);
       if($('#covclose')) $('#covclose').addEventListener('click',function(){ box3.innerHTML=''; });
       if($('#covpdf')) $('#covpdf').addEventListener('click',function(){ box3.innerHTML=''; buildThesisDoc(T()).then(function(d3){ if(d3) printHTML('', '<div class="pdfdoc">'+d3.html+'</div>', true); }); });
       return;
@@ -3922,7 +3952,7 @@ function viewSettings(host){
     catch(e){ toast(errText(e),4200); }
     this.disabled=false; this.textContent='اختبار';
   });
-  if($('#sf_body')) wireFmt('sf_',function(){ return S.thesis; },function(){ toast('اتحفظ التنسيق'); });
+  if($('#sf_body')) wireFmt('sf_',function(){ return S.thesis; },function(){ toast('اتحفظ التنسيق — التصدير الجاي هيتطبق عليه',3200); });
   if($('#vctotal')){
     if(vcOn()) vcCount('visits',$('#vctotal')); else $('#vctotal').textContent='—';
   }
