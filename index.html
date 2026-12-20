@@ -1406,7 +1406,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.6';
+var APP_VER='3.7';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -3286,6 +3286,7 @@ function viewSettings(host){
    '<div class="fld"><label>نمط التوثيق الافتراضي</label><select class="sel" id="cit">'+STYLES.map(function(s){return '<option value="'+s+'"'+(s===m.cite?' selected':'')+'>'+STYLE_LABEL[s]+'</option>'}).join('')+'</select></div></div></div>'+
    '<div class="panel"><h3 style="font-size:13.5px;font-weight:800;margin-bottom:10px">النسخة الاحتياطية</h3>'+
    '<div class="small">بتشمل بيانات الرسالة والمراجع ومكتبتك والإعدادات. سجّلها قبل أي تحديث.</div>'+
+   '<div class="hint" style="margin-top:8px">'+ic('shield')+'<p style="margin:0">مفتاح Gemini مش بيتحفظ في ملف النسخة: بيتشال قبل التصدير لأمانك، لأن الملف ممكن يتنقل أو يتشارك. بعد الاسترجاع بتحط المفتاح تاني من الخانة اللي فوق، ولو المفتاح موجود عندك أصلاً مش بيتغيّر.</p></div>'+
    '<div class="actions"><button class="btn ghost" id="bk">نزّل نسخة</button><label class="btn ghost" style="cursor:pointer">استرجع نسخة<input type="file" id="rs" accept=".json" hidden></label>'+
    '<button class="btn ghost" id="wipe" style="color:#DC2626">امسح كل البيانات</button></div></div>'+
    '<div class="panel"><h3 style="font-size:13.5px;font-weight:800;margin-bottom:8px">الخصوصية وحدود النسخة المجانية</h3>'+
@@ -3320,10 +3321,25 @@ function viewSettings(host){
   });
   $('#thm').addEventListener('change',function(){ S.settings.theme=this.value; save(); applyTheme(); });
   $('#cit').addEventListener('change',function(){ S.settings.cite=this.value; if(S.thesis)S.thesis.meta.cite=this.value; save(); });
-  $('#bk').addEventListener('click',function(){ download('Bahith-AlZaki-backup-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(S,null,1),'application/json'); });
+  $('#bk').addEventListener('click',function(){
+    var out=JSON.parse(JSON.stringify(S));
+    out.settings=Object.assign({},out.settings); delete out.settings.key;
+    out._note='نسخة احتياطية من الباحث الذكي. مفتاح Gemini مش متضمن فيها لأسباب أمنية: حطه تاني بعد الاسترجاع.';
+    var d=new Date(), z=function(n){return (n<10?'0':'')+n};
+    download('Bahith-AlZaki-backup-'+d.getFullYear()+'-'+z(d.getMonth()+1)+'-'+z(d.getDate())+'_'+z(d.getHours())+'-'+z(d.getMinutes())+'.json',JSON.stringify(out,null,1),'application/json');
+  });
   $('#rs').addEventListener('change',async function(ev){
     var f=ev.target.files[0]; if(!f) return;
-    try{ var o=JSON.parse(await f.text()); S=Object.assign(DEFAULTS(),o); S.settings=Object.assign(DEFAULTS().settings,o.settings||{}); save(); applyTheme(); render(); toast('اترجعت النسخة'); }
+    try{
+      var o=JSON.parse(await f.text());
+      var hadKey=!!(o.settings&&o.settings.key), keepKey=(S.settings&&S.settings.key)||'';
+      delete o._note;
+      S=Object.assign(DEFAULTS(),o); S.settings=Object.assign(DEFAULTS().settings,o.settings||{});
+      S.settings.key=keepKey;
+      save(); applyTheme(); render(); updateKeyChip();
+      toast(S.settings.key?'اترجعت النسخة · المفتاح بتاعك زي ما هو':'اترجعت النسخة · مفتاح Gemini مش بيتحفظ في النسخة، حطه تاني من فوق',4200);
+      if(hadKey && !keepKey) setTimeout(function(){ toast('النسخة القديمة دي كان فيها مفتاح — اتجاهل ومتحفظش. اعمل نسخة جديدة بعد ما تحط المفتاح.',5200); },2600);
+    }
     catch(e){ toast('الملف مش نسخة صحيحة'); }
   });
   $('#wipe').addEventListener('click',function(){
