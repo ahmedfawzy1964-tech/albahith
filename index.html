@@ -1493,7 +1493,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.25';
+var APP_VER='3.26';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -4492,7 +4492,8 @@ function findParent(th,id){
 }
 function sleep(ms){ return new Promise(function(r){ setTimeout(r,ms); }); }
 var BATCH_BACKOFF=[15000,30000,60000];
-var BATCH={running:false,stop:false,chapId:'',secId:'',done:0,total:0,words:0,reason:'',lastErr:'',waitUntil:0,paceMs:4200};
+var BATCH={running:false,stop:false,chapId:'',secId:'',done:0,total:0,words:0,reason:'',lastErr:'',waitUntil:0,paceMs:4200,
+  chapIdx:0,chapCount:0,secIdx:0,secCount:0,attempt:0,skipped:0,inflight:0,maxConcurrent:0};
 function chapById(th,id){ var o=null; (th.outline||[]).forEach(function(c){ if(c.id===id) o=c; }); return o; }
 function batchQueue(th,mode,chapId){
   var out=[];
@@ -4523,8 +4524,13 @@ function batchBarInner(th){
   var head='';
   if(running){
     var waiting=BATCH.waitUntil&&Date.now()<BATCH.waitUntil;
-    head='<b style="font-size:12.5px">'+(waiting?'بستنى الحصة المجانية…':'بيكتب دلوقتي:')+'</b> '+
-      (ch?esc(ch.title):'')+(sec?(' / '+esc(sec.title)):'');
+    var chapLine='';
+    if(ch){
+      chapLine='الفصل '+arNum(BATCH.chapIdx||1)+' من '+arNum(BATCH.chapCount||1)+' — '+esc(ch.title);
+      if(BATCH.secIdx) chapLine+=' · بيكتب المبحث '+arNum(BATCH.secIdx)+' من '+arNum(BATCH.secCount||1);
+    }
+    head='<b style="font-size:12.5px">'+(waiting?'بستنى الحصة المجانية…':'بيكتب دلوقتي:')+'</b> '+chapLine+
+      (sec?('<div class="small" style="margin-top:3px">المبحث: '+esc(sec.title)+'</div>'):'');
   }else{
     head='<b style="font-size:12.5px">'+(reason==='خلصنا'?'خلصنا كل المباحث الفاضية ✓':('وقفنا: '+esc(reason)))+'</b>'+
       (BATCH.lastErr?(' <span class="small">'+esc(clip(BATCH.lastErr,120))+'</span>'):'');
@@ -4554,56 +4560,81 @@ async function runBatch(th,mode,chapId){
   if(!S.settings.key) return needKey();
   var q=batchQueue(th,mode,chapId);
   if(!q.length) return toast(mode==='chap'?'كل مباحث الفصل ده مكتوبة':'كل المباحث مكتوبة بالفعل');
+  /* ترتيب صريح: فصل ورا فصل، ومبحث ورا مبحث — نداء واحد بس في المرة */
+  var chaps=[];
+  (th.outline||[]).forEach(function(c){
+    if(mode==='chap' && chapId && c.id!==chapId) return;
+    var secs=(c.sections||[]).filter(function(x){
+      var t=(x.text||'').trim();
+      return t.length<=40 && q.some(function(it){ return it.secId===x.id; });
+    });
+    if(secs.length) chaps.push({ch:c,secs:secs});
+  });
+  if(!chaps.length) return toast('مفيش مباحث فاضية في النطاق ده');
   BATCH.running=true; BATCH.stop=false; BATCH.reason=''; BATCH.lastErr=''; BATCH.waitUntil=0;
-  BATCH.done=0; BATCH.total=q.length; BATCH.skipped=0; BATCH.startedAt=Date.now();
+  BATCH.done=0; BATCH.total=chaps.reduce(function(a,x){return a+x.secs.length},0);
+  BATCH.skipped=0; BATCH.attempt=0; BATCH.inflight=0; BATCH.maxConcurrent=0;
+  BATCH.chapCount=chaps.length; BATCH.chapIdx=1;
+  BATCH.startedAt=Date.now();
   var written=0, quotaFails=0, hardStop=false;
   try{
     render();
-    for(var i=0;i<q.length;i++){
-      if(BATCH.stop){ BATCH.reason='وقفت بنفسك'; break; }
-      var it=q[i], ch=chapById(th,it.chapId), sec=findSec(th,it.secId);
-      if(!ch||!sec) continue;
-      var ok=false;
-      for(var attempt=1;attempt<=3 && !ok;attempt++){
-        if(BATCH.stop){ BATCH.reason='وقفت بنفسك'; break; }
-        BATCH.chapId=ch.id; BATCH.secId=sec.id; BATCH.attempt=attempt;
-        updateBatchBar();
-        await sleep(40);                       // نخلي الواجهة ترسم وتستجيب
-        try{
-          var txt=await genSection(th,ch,sec);
-          if(!txt||!txt.trim()) throw new Error('رد فاضي من الموديل');
-          sec.text=txt; sec.status='done'; save();
-          ok=true; written++; BATCH.done++; quotaFails=0; BATCH.waitUntil=0;
-          markSecWritten(sec.id,txt);
-          updateBatchBar();
-          await sleep(BATCH.paceMs);
-        }catch(e){
-          var code=e&&e.status;
-          var quota=(code===429||code===500||code===503||/quota|rate limit|RESOURCE_EXHAUSTED/i.test(String((e&&e.message)||'')));
-          if(quota){
-            quotaFails++;
-            if(quotaFails>3){
-              BATCH.reason='وصلنا لحد الحصة المجانية من Gemini';
-              BATCH.lastErr=errText(e); BATCH.waitUntil=0; hardStop=true; break;
+    for(var ci=0; ci<chaps.length && !hardStop; ci++){
+      var ch=chaps[ci].ch, secs=chaps[ci].secs;
+      BATCH.chapIdx=ci+1; BATCH.chapId=ch.id; BATCH.secCount=secs.length;
+      for(var si=0; si<secs.length; si++){
+        if(BATCH.stop){ BATCH.reason='وقفت بنفسك'; hardStop=true; break; }
+        var sec=secs[si];
+        BATCH.secIdx=si+1; BATCH.secId=sec.id;
+        var ok=false;
+        for(var attempt=1; attempt<=3 && !ok; attempt++){
+          if(BATCH.stop){ BATCH.reason='وقفت بنفسك'; hardStop=true; break; }
+          BATCH.attempt=attempt; updateBatchBar();
+          await sleep(40);                      // نخلي الواجهة ترسم
+          try{
+            BATCH.inflight++;
+            if(BATCH.inflight>BATCH.maxConcurrent) BATCH.maxConcurrent=BATCH.inflight;
+            var txt;
+            try{ txt=await genSection(th,ch,sec); }
+            finally{ BATCH.inflight--; }
+            if(!txt||!txt.trim()) throw new Error('رد فاضي من الموديل');
+            sec.text=txt; sec.status='done'; save();
+            ok=true; written++; BATCH.done++; quotaFails=0; BATCH.waitUntil=0; BATCH.attempt=0;
+            markSecWritten(sec.id,txt);
+            updateBatchBar();
+            await sleep(BATCH.paceMs);
+          }catch(e){
+            var code=e&&e.status;
+            var quota=(code===429||code===500||code===503||/quota|rate limit|RESOURCE_EXHAUSTED/i.test(String((e&&e.message)||'')));
+            if(quota){
+              quotaFails++;
+              if(quotaFails>3){
+                BATCH.reason='وصلنا لحد الحصة المجانية من Gemini';
+                BATCH.lastErr=errText(e); BATCH.waitUntil=0; hardStop=true; break;
+              }
+              var waitMs=BATCH_BACKOFF[Math.min(quotaFails-1,BATCH_BACKOFF.length-1)];
+              BATCH.waitUntil=Date.now()+waitMs; updateBatchBar();
+              await sleep(waitMs);
+              attempt--;
+              continue;
             }
-            var waitMs=BATCH_BACKOFF[Math.min(quotaFails-1,BATCH_BACKOFF.length-1)];
-            BATCH.waitUntil=Date.now()+waitMs; updateBatchBar();
-            await sleep(waitMs);
-            attempt--;                      // محاولة الحصة مش بتتحسب على المبحث
-            continue;
+            BATCH.lastErr=errText(e); updateBatchBar();
+            await sleep(1200);
           }
-          BATCH.lastErr=errText(e); updateBatchBar();
-          await sleep(1200);
         }
+        if(hardStop) break;
+        if(!ok) BATCH.skipped++;
       }
       if(hardStop) break;
-      if(BATCH.stop){ BATCH.reason='وقفت بنفسك'; break; }
-      if(!ok){ BATCH.skipped++; }
+      /* الفصل خلص — نعلن وننتقل لللي بعده */
+      BATCH.secIdx=0; BATCH.secId=''; updateBatchBar();
+      toast('خلص '+ch.title+' — بننتقل للفصل اللي بعده',2600);
+      await sleep(600);
     }
   }catch(err){
     BATCH.reason='حصل خطأ غير متوقع'; BATCH.lastErr=errText(err);
   }finally{
-    BATCH.running=false; BATCH.chapId=''; BATCH.secId=''; BATCH.waitUntil=0;
+    BATCH.running=false; BATCH.chapId=''; BATCH.secId=''; BATCH.waitUntil=0; BATCH.inflight=0;
     if(!BATCH.reason) BATCH.reason='خلصنا';
     try{ save(); }catch(e){}
     try{ render(); }catch(e){}
