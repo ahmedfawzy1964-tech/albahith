@@ -1499,7 +1499,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.35';
+var APP_VER='3.36';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -1879,16 +1879,28 @@ async function ai(prompt,opt){
   if(!S.settings.model){
     try{ S.settings.model=pickModel(await aiModels()); save(); }catch(e){ throw new Error('NO_MODEL'); }
   }
+  const notify=function(m){ try{ if(opt.onStatus) opt.onStatus(m); }catch(e){} };
   const call=async(model)=>{
     const body={
       systemInstruction:{parts:[{text:AISYS}]},
       contents:[{role:'user',parts:[{text:prompt}]}],
       generationConfig:{temperature:(opt.temp==null?0.35:opt.temp),maxOutputTokens:opt.max||8192}
     };
-    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(S.settings.key)}`,{
-      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
-    });
-    if(!r.ok){ const t=await r.text(); const e=new Error(aiErr(r.status,t)); e.status=r.status; throw e; }
+    const url=`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(S.settings.key)}`;
+    let r=null, waited=false;
+    for(;;){
+      r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      if(r.ok) break;
+      const t=await r.text();
+      const busy=(r.status===503||r.status===429);
+      if(busy && !waited){
+        waited=true;
+        notify('الموديل '+model+' مشغول عند جوجل ('+r.status+') — بنستنى ٥ ثواني ونجرب تاني…');
+        await sleep(5000);
+        continue;
+      }
+      const e=new Error(aiErr(r.status,t)); e.status=r.status; e.raw=t; throw e;
+    }
     const j=await r.json();
     const c=(j.candidates||[])[0];
     const parts=(c&&c.content&&c.content.parts)||[];
@@ -1902,6 +1914,24 @@ async function ai(prompt,opt){
       const list=await aiModels().catch(()=>[]);
       const alt=pickModel(list.filter(m=>m!==S.settings.model));
       if(alt){ S.settings.model=alt; save(); return call(alt); }
+    }
+    if(e.status===503||e.status===429){
+      const prev=S.settings.model;
+      const list=await aiModels().catch(()=>[]);
+      const alt=pickModel(list.filter(m=>m!==prev));
+      if(alt){
+        notify('الموديل '+prev+' مش متاح دلوقتي — بنحوّل على '+alt+' وبنكمل…');
+        S.settings.model=alt; save();
+        try{
+          const out=await call(alt);
+          S.settings.lastSwitch={from:prev,to:alt,when:new Date().toLocaleString('ar-EG')}; save();
+          return out;
+        }catch(e2){
+          e2.message=e2.message+' · جرّبنا الموديلين: '+prev+' وبعدين '+alt;
+          throw e2;
+        }
+      }
+      e.message=e.message+' · الموديل اللي جرّبناه: '+prev;
     }
     throw e;
   }
@@ -3068,7 +3098,7 @@ function genTargetPhrase(th,section){
   var lo=Math.round(b*0.85), hi=Math.round(b*1.15);
   return 'بين '+lo+' و'+hi+' كلمة (المستهدف التقريبي للمبحث حوالي '+b+' كلمة على أساس عدد الصفحات المطلوبة)';
 }
-async function genSection(th,chapter,section){
+async function genSection(th,chapter,section,onStatus){
   if(!th||!chapter||!section) throw new Error('مبحث غير موجود');
   var prev=thText(th,1200);
   var p=thContext(th)+'\n\nهيكل الرسالة:\n'+th.outline.map(function(c){return '- '+c.title+': '+c.sections.map(function(s){return s.title}).join('، ')}).join('\n')+
@@ -3076,7 +3106,7 @@ async function genSection(th,chapter,section){
   '\nقواعد: استخدم توثيق '+STYLE_LABEL[th.meta.cite||'APA']+' داخل النص (اسم المؤلف، السنة) في المواضع اللي تحتاج سند، لكن ممنوع تخترع مراجع: اكتب [مرجع مطلوب: وصف المرجع] بدل أي مرجع مش متأكد منه.'+
   '\nما تعيدش كتابة المباحث السابقة، وابدأ مباشرة في الموضوع بدون مقدمة إنشائية.'+
   (prev?'\n\nالمكتوب سابقاً (للسياق، وما تعيدهوش):\n'+prev:'');
-  return await ai(p,{max:4096});
+  return await ai(p,{max:4096,onStatus:onStatus});
 }
 /* ================= الخطة البحثية (دليل DBA — قسم إدارة الأعمال) ================= */
 var PROP_CONDITIONS=[
@@ -3734,6 +3764,23 @@ function wordsPerPage(th){
 }
 var AI_STATUS={msg:''};
 function renderLastErrBox(){ var box=document.getElementById('lasterrbox'); if(box) box.innerHTML=lastErrInner(); }
+function secMsg(sid,msg,kind){
+  try{
+    var el=document.querySelector('.sec[data-sid="'+sid+'"]'); if(!el) return;
+    var b=el.querySelector('.sec-b'); if(!b) return;
+    var old=b.querySelector('.secmsg'); if(old&&old.parentNode) old.parentNode.removeChild(old);
+    if(!msg) return;
+    var d=document.createElement('div');
+    d.className='secmsg';
+    d.style.cssText='margin:8px 0 0;padding:8px 10px;border-radius:10px;font-size:11.5px;line-height:1.8;border:1px solid '+
+      (kind==='ok'?'#BBF7D0':(kind==='info'?'#DDD6FE':'#FCA5A5'))+';background:'+
+      (kind==='ok'?'#F0FDF4':(kind==='info'?'#F5F3FF':'#FEF2F2'))+';color:'+
+      (kind==='ok'?'#166534':(kind==='info'?'#5B21B6':'#991B1B'));
+    d.textContent=msg;
+    b.insertBefore(d,b.firstChild);
+    el.classList.add('open');
+  }catch(e){}
+}
 function markStep(what){ try{ S.settings.lastStep={t:Date.now(),what:String(what||'')}; save(); }catch(e){} }
 function patchSection(sid,sec){
   var box=document.querySelector('.sec[data-sid="'+sid+'"]');
@@ -4700,18 +4747,23 @@ async function genOne(th,sid,btn){
   var old=btn?btn.innerHTML:'';
   if(btn){ btn.disabled=true; btn.innerHTML='<span class="spin"></span> بيكتب…'; }
   markStep('بدء كتابة مبحث: '+sec.title);
+  secMsg(sid,'');
+  S.settings.lastSwitch=null;
   try{
-    var txt=await genSection(th,ch,sec);
+    var txt=await genSection(th,ch,sec,function(m){ secMsg(sid,m,'info'); });
     sec.text=txt; sec.status='done';
     S.settings.lastErr=null; save();
     markStep('تم كتابة مبحث: '+sec.title+' ('+arNum(txt.length)+' حرف)');
     try{ recent('thesis','مبحث: '+sec.title,ch.title,'#/thesis'); }catch(e3){}
     patchSection(sid,sec);
+    var sw=S.settings.lastSwitch;
+    secMsg(sid,'اتكتب ✓ · الموديل المستخدم: '+(S.settings.model||'')+(sw&&sw.from?(' (بعد التحويل من '+sw.from+')'):''),'ok');
     toast('اتكتب '+arNum(txt.split(/\s+/).filter(Boolean).length)+' كلمة');
   }catch(e){
     S.settings.lastErr={msg:errText(e),model:S.settings.model||'',when:new Date().toLocaleString('ar-EG')};
     markStep('فشل كتابة مبحث: '+sec.title);
     try{ save(); }catch(e2){}
+    secMsg(sid,errText(e),'err');
     if(btn){ btn.disabled=false; btn.innerHTML=old; }
     toast(errText(e),7000);
     try{ renderLastErrBox(); }catch(e2){}
