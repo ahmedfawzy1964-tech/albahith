@@ -1493,7 +1493,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.22';
+var APP_VER='3.23';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -3031,10 +3031,21 @@ function thContext(th){
   return 'بيانات الرسالة:\n- العنوان: '+(m.title||'بدون عنوان')+'\n- الكلية: '+(m.college||'-')+' · القسم: '+(m.dept||'-')+' · التخصص: '+(m.spec||'-')+
   '\n- المنهج: '+(m.method||'-')+' · العينة: '+(m.sample||'-')+' · اللغة: '+(m.lang||'عربي')+'\n- نمط التوثيق: '+STYLE_LABEL[m.cite||'APA'];
 }
+var GEN_MAX_WORDS=3200;
+function genTargetPhrase(th,section){
+  var tw=targetWordsOf(pageTargets(th),section.id);
+  if(tw<400) return 'بين ٧٠٠ و١٢٠٠ كلمة';
+  var want=Math.min(tw,GEN_MAX_WORDS);
+  var lo=Math.round(want*0.85), hi=Math.round(want*1.15);
+  var s='بين '+lo+' و'+hi+' كلمة';
+  if(tw>GEN_MAX_WORDS) s+=' (المبحث مستهدف '+tw+' كلمة — اكتب الجزء الأول منه الآن بتركيز، وهيتم استكماله في جزء تاني)';
+  else s+=' (المستهدف '+tw+' كلمة حسب عدد الصفحات المطلوبة)';
+  return s;
+}
 async function genSection(th,chapter,section){
   var prev=thText(th,6000);
   var p=thContext(th)+'\n\nهيكل الرسالة:\n'+th.outline.map(function(c){return '- '+c.title+': '+c.sections.map(function(s){return s.title}).join('، ')}).join('\n')+
-  '\n\nاكتب مبحث «'+section.title+'» من «'+chapter.title+'» بمحتوى أكاديمي رصين، بين ٧٠٠ و١٢٠٠ كلمة، بأسلوب الرسائل الجامعية.'+
+  '\n\nاكتب مبحث «'+section.title+'» من «'+chapter.title+'» بمحتوى أكاديمي رصين، '+genTargetPhrase(th,section)+'، بأسلوب الرسائل الجامعية.'+
   '\nقواعد: استخدم توثيق '+STYLE_LABEL[th.meta.cite||'APA']+' داخل النص (اسم المؤلف، السنة) في المواضع اللي تحتاج سند، لكن ممنوع تخترع مراجع: اكتب [مرجع مطلوب: وصف المرجع] بدل أي مرجع مش متأكد منه.'+
   '\nما تعيدش كتابة المباحث السابقة، وابدأ مباشرة في الموضوع بدون مقدمة إنشائية.'+
   (prev?'\n\nالمكتوب سابقاً (للسياق، وما تعيدهوش):\n'+prev:'');
@@ -3106,7 +3117,7 @@ function fmtEditorHTML(pfx,th){
     num('margin','الهوامش (سم)',f.margin,0.1,1.6,4)+
     num('indent','بادئة الفقرة (سم)',f.indent,0.1,0,3)+
   '</div><div class="frow">'+
-    num('minPages','الحد الأدنى لصفحات الرسالة (٠ = بدون)',f.minPages,1,0,600)+
+    num('minPages','عدد الصفحات المطلوبة للرسالة (٠ = بدون)',f.minPages,1,0,600)+
   '</div>'+
   '<div class="actions"><button class="mini" data-fmtpreset="'+pfx+'">استعادة لائحة الجامعات المصرية</button></div>'+
   '<div class="small" style="margin-top:6px">الافتراضي: متن ١٤pt · عناوين ١٦pt عريض · هوامش ٢٫٥ سم · تباعد ١٫٥ · بادئة ١ سم · محاذاة مضبوطة · كل فصل في صفحة جديدة · ترقيم أسفل المنتصف.</div>';
@@ -3535,6 +3546,58 @@ function examBlocks(th){
   b.push({t:'p',text:'رئيس اللجنة: ....................    مقرر القسم: ....................    التاريخ: '+(e.date||'................')});
   return b;
 }
+function wordsPerPage(th){
+  var f=fmtOf(th);
+  var w=300*(14/f.body)*(1.5/f.lh);
+  return Math.max(140,Math.min(600,Math.round(w)));
+}
+function pageTargets(th){
+  var total=Math.max(0,+(fmtOf(th).minPages||0));
+  var wpp=wordsPerPage(th);
+  var chs=th.outline||[];
+  var pagesBySec={}, normal=[], fixedSum=0;
+  chs.forEach(function(c){
+    (c.sections||[]).forEach(function(sec){
+      var t=(sec.title||'').trim();
+      if(/^قائمة المراجع/.test(t)){ pagesBySec[sec.id]=4; fixedSum+=4; }
+      else if(/^الملاحق/.test(t)){ pagesBySec[sec.id]=3; fixedSum+=3; }
+      else normal.push(sec.id);
+    });
+  });
+  var rest=Math.max(0,total-fixedSum);
+  var per=normal.length?(rest/normal.length):0;
+  normal.forEach(function(id){ pagesBySec[id]=per; });
+  var byChap={};
+  chs.forEach(function(c){
+    byChap[c.id]=(c.sections||[]).reduce(function(a,x){ return a+(pagesBySec[x.id]||0); },0);
+  });
+  return {total:total,wpp:wpp,pagesBySec:pagesBySec,byChap:byChap,count:normal.length};
+}
+function targetWordsOf(pt,sid){
+  if(!pt||!pt.total) return 0;
+  return Math.round((pt.pagesBySec[sid]||0)*pt.wpp);
+}
+function targetPanelHTML(th,curP,wpp){
+  var pt=pageTargets(th), total=pt.total;
+  if(!total) return '<div class="panel no-print" style="margin-bottom:14px">'+
+    '<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">'+
+      '<div class="fld" style="flex:1 1 180px"><label>عدد الصفحات المطلوبة للرسالة</label><input class="inp" id="tgtp" inputmode="numeric" placeholder="مثال: ٢٥٠" value=""></div>'+
+      '<button class="btn" id="tgtsave" style="flex:0 0 auto">وزّع الصفحات على الفصول</button>'+
+    '</div>'+
+    '<div class="small" style="margin-top:8px">حدّد عدد الصفحات، والمنصة توزّعها على الفصول والمباحث وتكتب كل مبحث بعدد كلماته المستهدف.</div></div>';
+  var pct=Math.min(100,Math.round(curP/total*100));
+  var left=Math.max(0,total-curP);
+  var txt=curP>=total?('وصلت للعدد المطلوب ✓ ('+arNum(curP)+' صفحة)'):('عندك '+arNum(curP)+' صفحة · ناقص '+arNum(left)+' صفحة ≈ '+arNum(Math.round(left*(wpp||pt.wpp)))+' كلمة');
+  return '<div class="panel no-print" style="margin-bottom:14px">'+
+    '<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:10px;flex-wrap:wrap">'+
+      '<div class="fld" style="flex:1 1 170px"><label>عدد الصفحات المطلوبة للرسالة</label><input class="inp" id="tgtp" inputmode="numeric" value="'+total+'"></div>'+
+      '<button class="btn ghost" id="tgtsave" style="flex:0 0 auto">حدّث التوزيع</button>'+
+      '<div class="small" style="flex:1 1 200px">'+txt+'</div>'+
+    '</div>'+
+    '<div style="height:8px;border-radius:6px;background:var(--line);margin-top:10px;overflow:hidden">'+
+      '<div style="height:100%;width:'+pct+'%;background:linear-gradient(90deg,#A855F7,#7C3AED)"></div></div>'+
+    '<div class="small" style="margin-top:8px">التوزيع الحالي: '+arNum(pt.count)+' مبحث · الصفحة ≈ '+arNum(Math.round(pt.wpp))+' كلمة. التوزيع بيتحدّث لوحده لو ضفت فصل أو مبحث، والمراجع والملاحق ليها عدد ثابت.</div></div>';
+}
 function minPagesPanelHTML(minP,curP,wpp){
   var pct=Math.min(100,Math.round(curP/minP*100));
   var txt=curP>=minP ? ('وصلت للحد الأدنى ✓ ('+arNum(curP)+' صفحة)')
@@ -3954,7 +4017,8 @@ function viewThesis(host){
   var fNow=fmtOf(th);
   var minP=+fNow.minPages||0;
   var curP=cs?cs.totalPages:0;
-  var wpp=(cs&&cs.bodyPages&&st.words)?Math.round(st.words/cs.bodyPages):0;
+  var wpp=(cs&&cs.bodyPages&&st.words>=300)?Math.round(st.words/cs.bodyPages):wordsPerPage(th);
+  var PT=pageTargets(th);
 
   var refs=S.refs||[];
   var ver=refs.filter(function(r){return r.status==='verified'}).length;
@@ -3963,7 +4027,7 @@ function viewThesis(host){
   '<div class="phead phead-sm"><div class="tile t-violet">'+ic('book')+'</div><div><h1>'+esc(th.meta.title||'الرسالة العلمية')+'</h1>'+
   '<p>'+esc([th.meta.student?('إعداد: '+th.meta.student):'',th.meta.degree,th.meta.college,th.meta.dept,th.meta.spec].filter(Boolean).join(' · '))+'</p>'+
   '<div class="tags"><span class="tag ok">'+ic('check')+' '+arNum(st.done)+' من '+arNum(st.total)+' مبحث</span><span class="tag">'+arNum(st.words)+' كلمة</span><span class="tag">'+arNum(cs?cs.totalPages:0)+' صفحة'+(minP?((' من '+arNum(minP))):'')+'</span></div></div></div>'+
-  (minP?minPagesPanelHTML(minP,curP,wpp):'')+
+  targetPanelHTML(th,curP,wpp)+
   '<div class="panel no-print" id="thfindbox" style="display:none;margin-bottom:14px"><div class="frow"><div class="fld wide"><label>بحث في كل مباحث الرسالة</label><input class="inp" id="thq" data-dir="auto" placeholder="كلمة أو جملة…"></div></div>'+
   '<div class="actions"><button class="btn" id="thfindgo">'+ic('search')+' ابحث</button><button class="btn ghost" id="thfindclose">اقفل</button></div><div id="thfindres"></div></div>'+
   '<div class="hint no-print" style="margin-bottom:16px">'+ic('shield')+' شغلك بيتحفظ تلقائي على جهازك، وزرار «حفظ في شغلي» بيثبّت نسخة تقدر ترجع لها أو تبدأ رسالة تانية من غير ما تخسرها.</div>'+
@@ -3997,13 +4061,21 @@ function viewThesis(host){
     var pgN=(cs&&cs.pages)?(cs.pages[ci]||0):0;
     var doneN=c.sections.filter(function(s){return s.status==='done'}).length;
     var all=c.sections.length&&doneN===c.sections.length;
-    return '<div class="chap"><div class="chap-top"><span class="cnum'+(all?' done':'')+'">'+(all?'✓':arNum(ci+1))+'</span>'+
-     '<div><h4>'+esc(c.title)+'</h4><div class="cmeta">'+arNum(words)+' كلمة'+(pgN?(' · '+arNum(pgN)+' صفحة'):'')+' · '+arNum(doneN)+' من '+arNum(c.sections.length)+'</div></div>'+
+    var tgtC=PT.total?Math.round(PT.byChap[c.id]||0):0;
+    var moveBtn='<span class="mvwrap" style="display:flex;flex-direction:column;gap:3px;margin-inline-start:6px">'+
+      '<button class="mini mv" type="button" data-chup="'+c.id+'"'+(ci===0?' disabled style="opacity:.35"':'')+' title="فوق">↑</button>'+
+      '<button class="mini mv" type="button" data-chdn="'+c.id+'"'+(ci===th.outline.length-1?' disabled style="opacity:.35"':'')+' title="تحت">↓</button></span>';
+    return '<div class="chap" data-cid="'+c.id+'"><div class="chap-top"><span class="cnum'+(all?' done':'')+'">'+(all?'✓':arNum(ci+1))+'</span>'+
+     '<div><h4>'+esc(c.title)+'</h4><div class="cmeta">'+arNum(words)+' كلمة'+(pgN?(' · '+arNum(pgN)+' صفحة'):'')+' · '+arNum(doneN)+' من '+arNum(c.sections.length)+(tgtC?(' · مستهدف '+arNum(tgtC)+' صفحة'):'')+'</div></div>'+
+     moveBtn+
      '<div class="cstat"><span class="st '+(all?'ok':doneN?'wip':'new')+'">'+(all?'مكتمل':doneN?'قيد الكتابة':'لم يبدأ')+'</span></div></div>'+
      c.sections.map(function(s){
        var w=s.text?s.text.split(/\s+/).filter(Boolean).length:0;
        return '<div class="sec" data-sid="'+s.id+'"><div class="sec-h"><span class="dotst '+s.status+'"></span><b>'+esc(s.title)+'</b><span class="wc">'+(w?arNum(w)+' كلمة':'فاضي')+'</span><svg class="chev"><use href="#i-chev"/></svg></div>'+
-       '<div class="sec-b"><textarea class="ta" data-t="'+s.id+'" placeholder="اكتب أو استخدم «أكمل البحث»…">'+esc(s.text)+'</textarea>'+
+       '<div class="sec-b">'+
+       (function(){ var tw=targetWordsOf(PT,s.id); if(!tw) return '';
+          return '<div class="small" style="margin:0 0 6px">المستهدف: '+arNum(Math.round(PT.pagesBySec[s.id]||0))+' صفحة ≈ '+arNum(tw)+' كلمة'+(w&&w>=tw?' ✓':'')+'</div>'; })()+
+       '<textarea class="ta" data-t="'+s.id+'" placeholder="اكتب أو استخدم «أكمل البحث»…">'+esc(s.text)+'</textarea>'+
        '<div class="actions"><button class="mini p" data-gen="'+s.id+'">أكمل البحث</button><button class="mini" data-improve="'+s.id+'">حسّن الأسلوب</button><button class="mini" data-refs="'+s.id+'">اقترح مراجع للمبحث</button><button class="mini" data-del="'+s.id+'">امسح</button></div></div></div>';
      }).join('')+'</div>';
   }).join('')+
@@ -4132,9 +4204,30 @@ function wireThesis(host,th){
       location.hash='#/sources?q='+encodeURIComponent(q4); return;
     }
     if(t.id==='editmeta'){ var th2=T(); th2.editing=true; th2.built=false; save(); render(); return; }
+    var mvU=t.closest('[data-chup]'), mvD=t.closest('[data-chdn]');
+    if(mvU||mvD){
+      var thM=T(); var cid=(mvU||mvD).getAttribute(mvU?'data-chup':'data-chdn');
+      var arr=thM.outline||[]; var i=arr.findIndex(function(c){return c.id===cid});
+      if(i<0) return;
+      var j=mvU?i-1:i+1;
+      if(j<0||j>=arr.length) return;
+      var tmp=arr[i]; arr[i]=arr[j]; arr[j]=tmp;
+      save(); render();
+      toast(mvU?'اتقدّم فصل لفوق':'اتأخر فصل لتحت',2200);
+      return;
+    }
     if(t.id==='rebuild'){ (async function(){ if(await askConfirm('إعادة اقتراح الهيكل','إعادة اقتراح الهيكل هتمسح المباحث الحالية. متأكد؟','متأكد')){ var th3=T(); th3.outline=[]; buildOutline(th3); render(); } })(); return; }
     if(t.id==='addchap'){ (async function(){ var name=await askText('فصل جديد','اسم الفصل الجديد','','مثال: الفصل الثالث: الإطار الميداني'); if(name){ var th4=T(); th4.outline.push({id:uid(),title:name,sections:[{id:uid(),title:'مبحث أول',text:'',status:'new'}]}); save(); render(); toast('اتضاف الفصل'); } })(); return; }
     if(t.id==='addsec'){ (async function(){ var s2=await askText('مبحث جديد','اسم المبحث الجديد','','مثال: أداة الدراسة'); if(s2){ var th5=T(); var last=th5.outline[th5.outline.length-1]; last.sections.push({id:uid(),title:s2,text:'',status:'new'}); save(); render(); toast('اتضاف المبحث'); } })(); return; }
+    if(t.id==='tgtsave'){
+      var thT=T();
+      var v=String(($('#tgtp')||{}).value||'').replace(/[٠-٩]/g,function(d){return '٠١٢٣٤٥٦٧٨٩'.indexOf(d)}).replace(/[^0-9]/g,'');
+      var n=Math.min(600,Math.max(0,parseInt(v||'0',10)||0));
+      thT.meta=thT.meta||{}; thT.meta.fmt=thT.meta.fmt||{}; thT.meta.fmt.minPages=n;
+      save(); render();
+      toast(n?('تم توزيع '+arNum(n)+' صفحة على الفصول'):'اتشال عدد الصفحات المطلوبة');
+      return;
+    }
     if(t.id==='saveproj'){ thesisSnapshot(); return; }
     if(t.id==='newthesis'){ startNewThesis(); return; }
     if(t.id==='exw'){
