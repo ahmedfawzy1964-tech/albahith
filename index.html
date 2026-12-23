@@ -788,11 +788,50 @@ function thesisSnapshot(quiet){
   if(!quiet) toast('اتحفظت في شغلي المحفوظ');
   return snap;
 }
-function startNewThesis(){
+
+/* ---------------- in-app dialogs (Android WebView has no window.prompt/confirm) ---------------- */
+function askModal(o){
+  o=o||{};
+  return new Promise(function(resolve){
+    var kind=o.kind||'text';
+    var wrap=document.createElement('div');
+    wrap.id='askbox';
+    wrap.setAttribute('style','position:fixed;inset:0;background:rgba(10,6,25,.62);z-index:200;display:flex;align-items:center;justify-content:center;padding:16px');
+    var bodyHTML=(kind==='text')
+      ? '<label style="font-size:12px;font-weight:700;color:var(--muted);display:block;margin-bottom:6px">'+esc(o.label||'')+'</label>'+
+        '<input class="inp" id="ask_in" value="'+esc(o.value||'')+'" placeholder="'+esc(o.placeholder||'')+'">'
+      : '<div style="font-size:13px;line-height:1.95">'+esc(o.message||'')+'</div>';
+    wrap.innerHTML='<div style="max-width:440px;width:100%;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:16px;box-shadow:0 26px 60px -22px rgba(0,0,0,.6)">'+
+      (o.title?'<h3 style="font-size:14px;font-weight:800;margin:0 0 10px">'+esc(o.title)+'</h3>':'')+
+      bodyHTML+
+      '<div class="actions" style="margin-top:14px;display:flex;gap:8px;justify-content:flex-end">'+
+        (o.cancel===false?'':'<button class="btn ghost" id="ask_no" type="button">'+esc(o.cancelText||'إلغاء')+'</button>')+
+        '<button class="btn" id="ask_yes" type="button">'+esc(o.okText||'موافق')+'</button>'+
+      '</div></div>';
+    document.body.appendChild(wrap);
+    var inp=document.getElementById('ask_in');
+    var close=function(v){ try{ wrap.parentNode.removeChild(wrap); }catch(e){} resolve(v); };
+    var yes=document.getElementById('ask_yes'), no=document.getElementById('ask_no');
+    yes.addEventListener('click',function(){ close(kind==='text'?((inp&&inp.value)||'').trim():true); });
+    if(no) no.addEventListener('click',function(){ close(kind==='text'?null:false); });
+    if(inp){
+      try{ inp.focus(); inp.setSelectionRange(inp.value.length,inp.value.length); }catch(e){}
+      inp.addEventListener('keydown',function(e){ if(e.key==='Enter'){ e.preventDefault(); yes.click(); } });
+    }
+    wrap.addEventListener('keydown',function(e){ if(e.key==='Escape'&&no) no.click(); });
+  });
+}
+function askText(title,label,val,ph){ return askModal({kind:'text',title:title,label:label,value:val,placeholder:ph}); }
+function askConfirm(title,msg,okText){ return askModal({kind:'confirm',title:title,message:msg,okText:okText||'موافق'}); }
+function askAlert(title,msg){ return askModal({kind:'confirm',title:title,message:msg,okText:'تمام',cancel:false}); }
+async function startNewThesis(){
   var th=S.thesis;
   var has=(th && (th.built || thStats(th).words>0));
-  if(has && !confirm('هحفظ نسخة من الرسالة الحالية في «شغلي المحفوظ» وأبدأ رسالة جديدة. تمام؟')) return;
-  if(has) thesisSnapshot(true);
+  if(has){
+    var okGo=await askConfirm('رسالة جديدة','هحفظ نسخة من الرسالة الحالية في «شغلي المحفوظ» وأبدأ رسالة جديدة. تمام؟','تمام');
+    if(!okGo) return;
+    thesisSnapshot(true);
+  }
   S.thesis=newThesis(); save();
   if(location.hash==='#/thesis'){ render(); } else { location.hash='#/thesis'; }
   toast('رسالة جديدة — املأ البيانات وابدأ');
@@ -1454,7 +1493,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.21';
+var APP_VER='3.22';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -1703,7 +1742,7 @@ async function openPdfAny(file,password){
   }
   if(lastErr && (lastErr.name==='PasswordException' || /password/i.test(String(lastErr.message||'')))){
     if(!password){
-      var pw=prompt('الملف محمي بكلمة سر. اكتبها لفتحه:');
+      var pw=await askText('الملف محمي بكلمة سر','اكتب كلمة السر لفتح الملف','');
       if(pw) return await openPdfAny(file,pw);
     }
     throw new Error('الملف محمي بكلمة سر ومفتوحش');
@@ -4093,9 +4132,9 @@ function wireThesis(host,th){
       location.hash='#/sources?q='+encodeURIComponent(q4); return;
     }
     if(t.id==='editmeta'){ var th2=T(); th2.editing=true; th2.built=false; save(); render(); return; }
-    if(t.id==='rebuild'){ if(confirm('إعادة اقتراح الهيكل هتمسح المباحث الحالية. متأكد؟')){ var th3=T(); th3.outline=[]; buildOutline(th3); render(); } return; }
-    if(t.id==='addchap'){ var name=prompt('اسم الفصل الجديد'); if(name){ var th4=T(); th4.outline.push({id:uid(),title:name,sections:[{id:uid(),title:'مبحث أول',text:'',status:'new'}]}); save(); render(); } return; }
-    if(t.id==='addsec'){ var s2=prompt('اسم المبحث الجديد'); if(s2){ var th5=T(); var last=th5.outline[th5.outline.length-1]; last.sections.push({id:uid(),title:s2,text:'',status:'new'}); save(); render(); } return; }
+    if(t.id==='rebuild'){ (async function(){ if(await askConfirm('إعادة اقتراح الهيكل','إعادة اقتراح الهيكل هتمسح المباحث الحالية. متأكد؟','متأكد')){ var th3=T(); th3.outline=[]; buildOutline(th3); render(); } })(); return; }
+    if(t.id==='addchap'){ (async function(){ var name=await askText('فصل جديد','اسم الفصل الجديد','','مثال: الفصل الثالث: الإطار الميداني'); if(name){ var th4=T(); th4.outline.push({id:uid(),title:name,sections:[{id:uid(),title:'مبحث أول',text:'',status:'new'}]}); save(); render(); toast('اتضاف الفصل'); } })(); return; }
+    if(t.id==='addsec'){ (async function(){ var s2=await askText('مبحث جديد','اسم المبحث الجديد','','مثال: أداة الدراسة'); if(s2){ var th5=T(); var last=th5.outline[th5.outline.length-1]; last.sections.push({id:uid(),title:s2,text:'',status:'new'}); save(); render(); toast('اتضاف المبحث'); } })(); return; }
     if(t.id==='saveproj'){ thesisSnapshot(); return; }
     if(t.id==='newthesis'){ startNewThesis(); return; }
     if(t.id==='exw'){
@@ -4438,7 +4477,7 @@ function viewLibrary(host){
       '<button class="mini" data-c="'+i+'">نسخ</button><button class="mini" data-x="'+i+'">احذف</button></div></div>';
    }).join(''):'<div class="empty">'+ic('book')+'<div>مكتبتك فاضية. اضغط «ضيف لمكتبتي» على أي بحث أو نتيجة، أو احفظ ملاحظاتك.</div></div>')+
    '<footer><div class="credit">الباحث الذكي · من إعداد وتنفيذ أحمد فوزى أحمد إبراهيم</div><div>'+arNum(lib.length)+' عنصر محفوظ على الجهاز</div></footer>';
-  if($('#clearlib')) $('#clearlib').addEventListener('click',function(){ if(confirm('تمسح كل مكتبتك؟')){ S.lib=[]; save(); render(); } });
+  if($('#clearlib')) $('#clearlib').addEventListener('click',async function(){ if(await askConfirm('مسح المكتبة','تمسح كل مكتبتك؟','امسح')){ S.lib=[]; save(); render(); toast('اتمسحت المكتبة'); } });
   host.addEventListener('click',function(ev){
     var b=ev.target.closest('[data-c],[data-x]'); if(!b) return;
     var i=+(b.getAttribute('data-c')||b.getAttribute('data-x'));
@@ -4469,9 +4508,11 @@ function viewWorks(host){
     if(d){
       var id=d.getAttribute('data-del');
       var p=(S.projects||[]).filter(function(x){return x.id===id})[0];
-      if(p && confirm('تمسح «'+(p.title||'بدون عنوان')+'» من شغلي المحفوظ؟')){
-        S.projects=(S.projects||[]).filter(function(x){return x.id!==id}); save(); render();
-      }
+      (async function(){
+        if(p && await askConfirm('حذف من شغلي المحفوظ','تمسح «'+(p.title||'بدون عنوان')+'» من شغلي المحفوظ؟','امسح')){
+          S.projects=(S.projects||[]).filter(function(x){return x.id!==id}); save(); render();
+        }
+      })();
       return;
     }
     var o=ev.target.closest('[data-open]');
@@ -4601,8 +4642,8 @@ function viewSettings(host){
       b2.disabled=false; b2.innerHTML=o2;
     });
   });
-  $('#wipe').addEventListener('click',function(){
-    if(!confirm('هتمسح الرسالة والمراجع والمكتبة والإعدادات. متأكد؟')) return;
+  $('#wipe').addEventListener('click',async function(){
+    if(!(await askConfirm('مسح كل البيانات','هتمسح الرسالة والمراجع والمكتبة والإعدادات. متأكد؟','امسح الكل'))) return;
     S=DEFAULTS(); save(); applyTheme(); render(); toast('اتمسح كله');
   });
 }
