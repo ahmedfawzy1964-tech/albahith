@@ -1493,7 +1493,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.30';
+var APP_VER='3.32';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -1842,8 +1842,8 @@ function aiErr(status,txt){
   var base='';
   if(status===400||status===403) base='المفتاح مرفوض أو الطلب غير صالح';
   else if(status===404) base='الموديل ده مش متاح على مفتاحك';
-  else if(status===429) base='وصلت لحد الاستخدام المجاني للمفتاح';
-  else if(status===500||status===503) base='خدمة Gemini مش متاحة دلوقتي';
+  else if(status===429) return 'وصلت لحد الاستخدام المجاني للمفتاح — استنى دقيقة وجرّب تاني (429)';
+  else if(status===500||status===502||status===503||status===504) return 'الموديل مشغول عند جوجل دلوقتي — جرّب بعد دقيقة ('+status+')';
   else base='خطأ من Gemini';
   return base+' ('+status+')'+(pm?(' — رد جوجل: '+pm):'');
 }
@@ -1860,6 +1860,15 @@ async function aiModelList(force){
   var list=await aiModels(k);
   MODELS_CACHE={key:k,list:(list||[]),at:Date.now()};
   return MODELS_CACHE.list;
+}
+function normModelId(m){ return String(m||'').replace(/^models\//,'').trim(); }
+function modelLabel(id){
+  var x=normModelId(id); if(!x) return '';
+  var nice=x.replace(/^gemini-/,'Gemini ').replace(/-/g,' ');
+  nice=nice.replace(/\bpreview\b/i,'(تجريبي)').replace(/\blatest\b/i,'(الأحدث)');
+  nice=nice.replace(/\bflash\b/i,'Flash').replace(/\bpro\b/i,'Pro').replace(/\blite\b/i,'Lite').replace(/\bexp\b/i,'تجريبي');
+  var tag=/lite/i.test(x)?' · أخف وأسرع':(/flash/i.test(x)?' · سريع':(/pro/i.test(x)?' · أدق وأبطأ':''));
+  return nice+tag;
 }
 function isTextModel(m){
   if(!/gemini/i.test(m)) return false;
@@ -1881,8 +1890,6 @@ async function ai(prompt,opt){
   }
   const call=async(model,tryIdx)=>{
     tryIdx=tryIdx||0;
-    const ac=(typeof AbortController!=='undefined')?new AbortController():null;
-    const tmo=setTimeout(function(){ try{ if(ac) ac.abort(); }catch(e){} },opt.timeout||300000);
     const big=(tryIdx>0)&&/2\.5|2-5/.test(String(model));
     const gen={temperature:(opt.temp==null?0.35:opt.temp),maxOutputTokens:big?24576:(opt.max||8192)};
     if(tryIdx>0&&/2\.5|2-5/.test(String(model))) gen.thinkingConfig={thinkingBudget:0};
@@ -1891,21 +1898,37 @@ async function ai(prompt,opt){
       contents:[{role:'user',parts:[{text:prompt}]}],
       generationConfig:gen
     };
+    model=normModelId(model);
     var url=`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(S.settings.key)}`;
     var init={method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
-    let r;
-    try{
-      r=await fetch(url,ac?Object.assign({signal:ac.signal},init):init);
-    }catch(err){
-      if(err&&err.name==='AbortError'){ clearTimeout(tmo); const e2=new Error('الموديل اتأخر ووقفنا الطلب. جرّب تاني.'); e2.status=408; throw e2; }
-      /* بعض إصدارات WebView القديمة بترفض خيار signal — نجرّب تاني من غيره */
-      if(ac){
-        try{ r=await fetch(url,init); }
-        catch(err2){ clearTimeout(tmo); throw err2; }
-      }else{ clearTimeout(tmo); throw err; }
+    let r=null, attempt=0;
+    for(;;){
+      const ac=(typeof AbortController!=='undefined')?new AbortController():null;
+      const tmo=setTimeout(function(){ try{ if(ac) ac.abort(); }catch(e){} },opt.timeout||300000);
+      try{
+        r=await fetch(url,ac?Object.assign({signal:ac.signal},init):init);
+      }catch(err){
+        if(err&&err.name==='AbortError'){ clearTimeout(tmo); const e2=new Error('الموديل اتأخر ووقفنا الطلب. جرّب تاني.'); e2.status=408; throw e2; }
+        /* بعض إصدارات WebView القديمة بترفض خيار signal — نجرّب تاني من غيره */
+        if(ac){
+          try{ r=await fetch(url,init); }
+          catch(err2){ clearTimeout(tmo); throw err2; }
+        }else{ clearTimeout(tmo); throw err; }
+      }
+      clearTimeout(tmo);
+      if(r.ok) break;
+      const t=await r.text();
+      const retryable=(r.status===429||r.status===500||r.status===502||r.status===503||r.status===504);
+      if(retryable && attempt<AI_RETRY.length){
+        const waitMs=AI_RETRY[attempt]; attempt++;
+        aiStatus('جوجل مشغول دلوقتي ('+r.status+') — بنستنى '+arNum(Math.round(waitMs/1000))+' ثانية وبنجرب تاني على '+model+'…');
+        await sleep(waitMs);
+        continue;
+      }
+      aiStatus('');
+      const e=new Error(aiErr(r.status,t)); e.status=r.status; e.raw=t; throw e;
     }
-    clearTimeout(tmo);
-    if(!r.ok){ const t=await r.text(); const e=new Error(aiErr(r.status,t)); e.status=r.status; e.raw=t; throw e; }
+    aiStatus('');
     const j=await r.json();
     const c=(j.candidates||[])[0];
     const parts=(c&&c.content&&c.content.parts)||[];
@@ -1925,11 +1948,16 @@ async function ai(prompt,opt){
   try{ return await call(S.settings.model,0); }
   catch(e){
     const raw=String(e.raw||e.message||'');
-    const modelProblem = e.status===404 || (e.status===400 && /model|not found|not supported|invalid/i.test(raw));
+    const overloaded=(e.status===429||e.status===500||e.status===502||e.status===503||e.status===504);
+    const modelProblem = e.status===404 || (e.status===400 && /model|not found|not supported|invalid/i.test(raw)) || overloaded;
     if(modelProblem){
       const list=await aiModelList(true).catch(()=>[]);
       const alt=pickModel(list.filter(m=>m!==S.settings.model));
-      if(alt){ S.settings.model=alt; save(); return await call(alt,0); }
+      if(alt){
+        aiStatus('الموديل '+S.settings.model+' مش شغال دلوقتي — بنحوّل على '+alt+'…');
+        S.settings.model=alt; save();
+        try{ return await call(alt,0); }catch(e2){ aiStatus(''); throw e2; }
+      }
     }
     throw e;
   }
@@ -3760,7 +3788,18 @@ function wordsPerPage(th){
   var w=300*(14/f.body)*(1.5/f.lh);
   return Math.max(140,Math.min(600,Math.round(w)));
 }
-function lastErrHTML(){
+var AI_STATUS={msg:''};
+var AI_RETRY=[5000,15000,30000];
+function aiStatus(msg){ AI_STATUS={msg:msg||''}; try{ renderLastErr(); }catch(e){} }
+function renderLastErr(){
+  var box=document.getElementById('lasterrbox');
+  if(box) box.innerHTML=lastErrInner();
+}
+function lastErrInner(){
+  if(AI_STATUS&&AI_STATUS.msg){
+    return '<div class="panel no-print" style="margin-bottom:14px;border:1.5px solid #7C3AED">'+
+      '<div class="small" style="line-height:1.9;display:flex;align-items:center;gap:8px"><span class="spin dark"></span><span>'+esc(AI_STATUS.msg)+'</span></div></div>';
+  }
   var le=S.settings&&S.settings.lastErr;
   if(!le||!le.msg) return '';
   return '<div class="panel no-print" style="margin-bottom:14px;border:1.5px solid #DC2626">'+
@@ -4218,7 +4257,8 @@ function viewThesis(host){
   '<p>'+esc([th.meta.student?('إعداد: '+th.meta.student):'',th.meta.degree,th.meta.college,th.meta.dept,th.meta.spec].filter(Boolean).join(' · '))+'</p>'+
   '<div class="tags"><span class="tag ok">'+ic('check')+' '+arNum(st.done)+' من '+arNum(st.total)+' مبحث</span><span class="tag">'+arNum(st.words)+' كلمة</span><span class="tag">'+arNum(cs?cs.totalPages:0)+' صفحة'+(minP?((' من '+arNum(minP))):'')+'</span></div></div></div>'+
   targetPagesPanelHTML(th,curP,wpp)+
-  lastErrHTML()+
+  '<div class="small no-print" style="margin:-6px 0 12px">الموديل المستخدم: <span class="mono">'+esc(normModelId(S.settings.model)||'لسه ما اتحددش — اضغط «أكمل البحث»')+'</span></div>'+
+  '<div id="lasterrbox">'+lastErrInner()+'</div>'+
   '<div class="panel no-print" id="thfindbox" style="display:none;margin-bottom:14px"><div class="frow"><div class="fld wide"><label>بحث في كل مباحث الرسالة</label><input class="inp" id="thq" data-dir="auto" placeholder="كلمة أو جملة…"></div></div>'+
   '<div class="actions"><button class="btn" id="thfindgo">'+ic('search')+' ابحث</button><button class="btn ghost" id="thfindclose">اقفل</button></div><div id="thfindres"></div></div>'+
   '<div class="hint no-print" style="margin-bottom:16px">'+ic('shield')+' شغلك بيتحفظ تلقائي على جهازك، وزرار «حفظ في شغلي» بيثبّت نسخة تقدر ترجع لها أو تبدأ رسالة تانية من غير ما تخسرها.</div>'+
@@ -4836,7 +4876,13 @@ function viewSettings(host){
    '<a class="btn" href="https://aistudio.google.com/api-keys" target="_blank" rel="noopener" style="flex:0 0 auto">'+ic('key')+' هات مفتاح Gemini مجاني</a>'+
    '<div class="small" style="flex:1 1 220px;line-height:1.9">افتح الصفحة بحساب Google، اضغط <b>Create API key</b>، انسخ المفتاح، وارجع الصقه في الخانة اللي تحت. المفتاح مجاني وبيتحفظ على جهازك بس.</div></div>'+
    '<div class="frow"><div class="fld wide"><label>المفتاح (بيتحفظ في متصفحك بس)</label><input class="inp" data-dir="auto" id="k" type="password" value="'+esc(m.key)+'" placeholder="AIza…" autocomplete="off"></div></div>'+
-   '<div class="frow"><div class="fld"><label>الموديل</label><select class="sel" id="mdl">'+(m.model?'<option value="'+esc(m.model)+'" selected>'+esc(m.model)+'</option>':'<option value="">— اجلب الموديلات —</option>')+'</select></div></div>'+
+   '<div class="frow"><div class="fld"><label>الموديل</label><select class="sel" id="mdl">'+(function(){
+      var cur=normModelId(m.model);
+      var list=(MODELS_CACHE.key&&MODELS_CACHE.list.length)?MODELS_CACHE.list.filter(isTextModel):(cur?[cur]:[]);
+      if(!list.length) return '<option value="">— اجلب الموديلات —</option>';
+      return list.map(function(x){ return '<option value="'+esc(x)+'"'+(x===cur?' selected':'')+'>'+esc(modelLabel(x))+' — '+esc(x)+'</option>'; }).join('');
+    })()+'</select></div></div>'+
+   '<div class="small" style="margin-top:6px">الموديل المستخدم دلوقتي: <span class="mono">'+esc(normModelId(m.model)||'لسه ما اتحددش')+'</span> — لو ظهر خطأ 404 اضغط «جِب الموديلات» واختار واحد من القايمة.</div>'+
    '<div class="actions"><button class="btn" id="savek">حفظ</button><button class="btn ghost" id="getm">جِب الموديلات</button><button class="btn ghost" id="testk">اختبار</button></div>'+
    '<div class="hint">'+ic('shield')+' المفتاح مش بيتبعت لأي حاجة غير Google، وبيتخزن في متصفحك. لو شاركت الموقع مع حد، كل واحد بيحط مفتاحه.</div></div>'+
    '<div class="panel"><h3 style="font-size:13.5px;font-weight:800;margin-bottom:10px">الشكل والتوثيق</h3>'+
@@ -4871,10 +4917,11 @@ function viewSettings(host){
     var k=$('#k').value.trim(); if(!k) return toast('حط المفتاح الأول');
     this.disabled=true; this.innerHTML='<span class="spin dark"></span>';
     try{
-      var list=await aiModels(k);
-      if(!list.length) throw new Error('مفيش موديلات على المفتاح ده');
+      var list=(await aiModels(k)).map(normModelId).filter(isTextModel);
+      if(!list.length) throw new Error('مفيش موديلات نصية على المفتاح ده');
+      MODELS_CACHE={key:k,list:list,at:Date.now()};
       var cur=pickModel(list);
-      $('#mdl').innerHTML=list.map(function(x){return '<option value="'+esc(x)+'"'+(x===cur?' selected':'')+'>'+esc(x)+'</option>'}).join('');
+      $('#mdl').innerHTML=list.map(function(x){return '<option value="'+esc(x)+'"'+(x===cur?' selected':'')+'>'+esc(modelLabel(x))+' — '+esc(x)+'</option>'}).join('');
       S.settings.key=k; S.settings.model=cur; save(); updateKeyChip();
       toast('المفتاح شغال · '+arNum(list.length)+' موديل');
     }catch(e){ toast(errText(e),4200); }
