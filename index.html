@@ -1493,7 +1493,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.32';
+var APP_VER='3.33';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -1833,34 +1833,6 @@ const AISYS=[
  '3) ما تعيدش كتابة النص المدخل بالكامل بدون داعي، ونفّذ المطلوب بس.',
  '4) نظّم الإجابة بعناوين ونقاط قصيرة، بدون حشو ولا مقدمات إنشائية.'
 ].join('\n');
-function providerMsg(txt){
-  try{ var j=JSON.parse(txt); var m=(j&&j.error&&(j.error.message||j.error.status))||''; if(m) return String(m); }catch(e){}
-  return String(txt||'');
-}
-function aiErr(status,txt){
-  var pm=clip(providerMsg(txt),260);
-  var base='';
-  if(status===400||status===403) base='المفتاح مرفوض أو الطلب غير صالح';
-  else if(status===404) base='الموديل ده مش متاح على مفتاحك';
-  else if(status===429) return 'وصلت لحد الاستخدام المجاني للمفتاح — استنى دقيقة وجرّب تاني (429)';
-  else if(status===500||status===502||status===503||status===504) return 'الموديل مشغول عند جوجل دلوقتي — جرّب بعد دقيقة ('+status+')';
-  else base='خطأ من Gemini';
-  return base+' ('+status+')'+(pm?(' — رد جوجل: '+pm):'');
-}
-async function aiModels(key){
-  const k=key||S.settings.key;
-  if(!k) throw new Error('NOKEY');
-  const j=await getJSON(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(k)}&pageSize=100`);
-  return (j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace(/^models\//,''));
-}
-var MODELS_CACHE={key:'',list:[],at:0};
-async function aiModelList(force){
-  var k=S.settings.key;
-  if(!force && MODELS_CACHE.key===k && MODELS_CACHE.list.length && (Date.now()-MODELS_CACHE.at)<6*3600e3) return MODELS_CACHE.list;
-  var list=await aiModels(k);
-  MODELS_CACHE={key:k,list:(list||[]),at:Date.now()};
-  return MODELS_CACHE.list;
-}
 function normModelId(m){ return String(m||'').replace(/^models\//,'').trim(); }
 function modelLabel(id){
   var x=normModelId(id); if(!x) return '';
@@ -1875,89 +1847,55 @@ function isTextModel(m){
   if(/embedding|embed|aqa|imagen|veo|tts|image|audio|live|learnlm/i.test(m)) return false;
   return true;
 }
+var MODELS_CACHE={key:'',list:[],at:0};
+/* ===== مسار النداء الأصلي (النسخة 1.3) — رجع زي ما كان بالحرف ===== */
+function aiErr(status,txt){
+  if(status===400||status===403) return 'المفتاح مرفوض أو مش مفعّل. راجع المفتاح في الإعدادات (لازم يكون مفتاح Gemini API من AI Studio).';
+  if(status===404) return 'الموديل ده مش متاح على مفتاحك. افتح الإعدادات واختار موديل تاني أو اضغط «جِب الموديلات».';
+  if(status===429) return 'وصلت لحد الاستخدام المجاني للمفتاح. استنى شوية أو استخدم مفتاح تاني.';
+  if(status===500||status===503) return 'خدمة Gemini مش متاحة دلوقتي. جرّب بعد شوية.';
+  return 'خطأ من Gemini ('+status+'): '+clip(txt,180);
+}
+async function aiModels(key){
+  const k=key||S.settings.key;
+  if(!k) throw new Error('NOKEY');
+  const j=await getJSON(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(k)}&pageSize=100`);
+  return (j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace(/^models\//,''));
+}
 function pickModel(list){
-  var ok=(list||[]).filter(isTextModel);
-  var pref=['gemini-2.5-flash','gemini-2.0-flash','gemini-flash-latest','gemini-1.5-flash'];
-  for(var i=0;i<pref.length;i++){ if(ok.indexOf(pref[i])>-1) return pref[i]; }
-  var flash=ok.filter(function(m){ return /flash/i.test(m); });
-  return flash[0]||ok[0]||'';
+  const pref=['gemini-2.5-flash','gemini-2.0-flash','gemini-flash-latest','gemini-1.5-flash','gemini-pro'];
+  for(const p of pref) if(list.includes(p)) return p;
+  return list.find(m=>/gemini/i.test(m))||list[0]||'';
 }
 async function ai(prompt,opt){
   opt=opt||{};
   if(!S.settings.key) throw new Error('NOKEY');
   if(!S.settings.model){
-    try{ S.settings.model=pickModel(await aiModelList(true)); save(); }catch(e){ throw new Error('NO_MODEL'); }
+    try{ S.settings.model=pickModel(await aiModels()); save(); }catch(e){ throw new Error('NO_MODEL'); }
   }
-  const call=async(model,tryIdx)=>{
-    tryIdx=tryIdx||0;
-    const big=(tryIdx>0)&&/2\.5|2-5/.test(String(model));
-    const gen={temperature:(opt.temp==null?0.35:opt.temp),maxOutputTokens:big?24576:(opt.max||8192)};
-    if(tryIdx>0&&/2\.5|2-5/.test(String(model))) gen.thinkingConfig={thinkingBudget:0};
+  const call=async(model)=>{
     const body={
       systemInstruction:{parts:[{text:AISYS}]},
       contents:[{role:'user',parts:[{text:prompt}]}],
-      generationConfig:gen
+      generationConfig:{temperature:(opt.temp==null?0.35:opt.temp),maxOutputTokens:opt.max||8192}
     };
-    model=normModelId(model);
-    var url=`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(S.settings.key)}`;
-    var init={method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
-    let r=null, attempt=0;
-    for(;;){
-      const ac=(typeof AbortController!=='undefined')?new AbortController():null;
-      const tmo=setTimeout(function(){ try{ if(ac) ac.abort(); }catch(e){} },opt.timeout||300000);
-      try{
-        r=await fetch(url,ac?Object.assign({signal:ac.signal},init):init);
-      }catch(err){
-        if(err&&err.name==='AbortError'){ clearTimeout(tmo); const e2=new Error('الموديل اتأخر ووقفنا الطلب. جرّب تاني.'); e2.status=408; throw e2; }
-        /* بعض إصدارات WebView القديمة بترفض خيار signal — نجرّب تاني من غيره */
-        if(ac){
-          try{ r=await fetch(url,init); }
-          catch(err2){ clearTimeout(tmo); throw err2; }
-        }else{ clearTimeout(tmo); throw err; }
-      }
-      clearTimeout(tmo);
-      if(r.ok) break;
-      const t=await r.text();
-      const retryable=(r.status===429||r.status===500||r.status===502||r.status===503||r.status===504);
-      if(retryable && attempt<AI_RETRY.length){
-        const waitMs=AI_RETRY[attempt]; attempt++;
-        aiStatus('جوجل مشغول دلوقتي ('+r.status+') — بنستنى '+arNum(Math.round(waitMs/1000))+' ثانية وبنجرب تاني على '+model+'…');
-        await sleep(waitMs);
-        continue;
-      }
-      aiStatus('');
-      const e=new Error(aiErr(r.status,t)); e.status=r.status; e.raw=t; throw e;
-    }
-    aiStatus('');
+    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(S.settings.key)}`,{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+    });
+    if(!r.ok){ const t=await r.text(); const e=new Error(aiErr(r.status,t)); e.status=r.status; throw e; }
     const j=await r.json();
     const c=(j.candidates||[])[0];
     const parts=(c&&c.content&&c.content.parts)||[];
     const text=parts.map(p=>p.text||'').join('\n').trim();
-    const cut=(c&&c.finishReason==='MAX_TOKENS');
-    if(!text||cut){
-      if(tryIdx===0){ return await call(model,1); }   /* محاولة تانية بميزانية أكبر وبدون تفكير */
-      const fr=(c&&c.finishReason)||'';
-      const blocked=(j.promptFeedback&&j.promptFeedback.blockReason)||'';
-      const why = cut ? 'الموديل قطع النص عند حد الطول'
-                : ((fr==='SAFETY'||blocked) ? 'جوجل رفضت توليد المحتوى (SAFETY)' : 'رد فاضي من الموديل');
-      const e3=new Error(why+' — جرّب تاني'+(fr?(' · finishReason: '+fr):'')+(blocked?(' · blockReason: '+blocked):''));
-      e3.status=422; e3.raw=JSON.stringify({finishReason:fr,blockReason:blocked}); throw e3;
-    }
+    if(!text) throw new Error('رد فاضي من الموديل. جرّب تاني أو قصّر النص.');
     return text;
   };
-  try{ return await call(S.settings.model,0); }
+  try{ return await call(S.settings.model); }
   catch(e){
-    const raw=String(e.raw||e.message||'');
-    const overloaded=(e.status===429||e.status===500||e.status===502||e.status===503||e.status===504);
-    const modelProblem = e.status===404 || (e.status===400 && /model|not found|not supported|invalid/i.test(raw)) || overloaded;
-    if(modelProblem){
-      const list=await aiModelList(true).catch(()=>[]);
+    if(e.status===404){
+      const list=await aiModels().catch(()=>[]);
       const alt=pickModel(list.filter(m=>m!==S.settings.model));
-      if(alt){
-        aiStatus('الموديل '+S.settings.model+' مش شغال دلوقتي — بنحوّل على '+alt+'…');
-        S.settings.model=alt; save();
-        try{ return await call(alt,0); }catch(e2){ aiStatus(''); throw e2; }
-      }
+      if(alt){ S.settings.model=alt; save(); return call(alt); }
     }
     throw e;
   }
@@ -3789,12 +3727,6 @@ function wordsPerPage(th){
   return Math.max(140,Math.min(600,Math.round(w)));
 }
 var AI_STATUS={msg:''};
-var AI_RETRY=[5000,15000,30000];
-function aiStatus(msg){ AI_STATUS={msg:msg||''}; try{ renderLastErr(); }catch(e){} }
-function renderLastErr(){
-  var box=document.getElementById('lasterrbox');
-  if(box) box.innerHTML=lastErrInner();
-}
 function lastErrInner(){
   if(AI_STATUS&&AI_STATUS.msg){
     return '<div class="panel no-print" style="margin-bottom:14px;border:1.5px solid #7C3AED">'+
