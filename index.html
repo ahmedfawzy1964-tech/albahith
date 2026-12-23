@@ -1493,7 +1493,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.23';
+var APP_VER='3.24';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -4027,6 +4027,7 @@ function viewThesis(host){
   '<div class="phead phead-sm"><div class="tile t-violet">'+ic('book')+'</div><div><h1>'+esc(th.meta.title||'الرسالة العلمية')+'</h1>'+
   '<p>'+esc([th.meta.student?('إعداد: '+th.meta.student):'',th.meta.degree,th.meta.college,th.meta.dept,th.meta.spec].filter(Boolean).join(' · '))+'</p>'+
   '<div class="tags"><span class="tag ok">'+ic('check')+' '+arNum(st.done)+' من '+arNum(st.total)+' مبحث</span><span class="tag">'+arNum(st.words)+' كلمة</span><span class="tag">'+arNum(cs?cs.totalPages:0)+' صفحة'+(minP?((' من '+arNum(minP))):'')+'</span></div></div></div>'+
+  batchBarHTML(th)+
   targetPanelHTML(th,curP,wpp)+
   '<div class="panel no-print" id="thfindbox" style="display:none;margin-bottom:14px"><div class="frow"><div class="fld wide"><label>بحث في كل مباحث الرسالة</label><input class="inp" id="thq" data-dir="auto" placeholder="كلمة أو جملة…"></div></div>'+
   '<div class="actions"><button class="btn" id="thfindgo">'+ic('search')+' ابحث</button><button class="btn ghost" id="thfindclose">اقفل</button></div><div id="thfindres"></div></div>'+
@@ -4064,7 +4065,8 @@ function viewThesis(host){
     var tgtC=PT.total?Math.round(PT.byChap[c.id]||0):0;
     var moveBtn='<span class="mvwrap" style="display:flex;flex-direction:column;gap:3px;margin-inline-start:6px">'+
       '<button class="mini mv" type="button" data-chup="'+c.id+'"'+(ci===0?' disabled style="opacity:.35"':'')+' title="فوق">↑</button>'+
-      '<button class="mini mv" type="button" data-chdn="'+c.id+'"'+(ci===th.outline.length-1?' disabled style="opacity:.35"':'')+' title="تحت">↓</button></span>';
+      '<button class="mini mv" type="button" data-chdn="'+c.id+'"'+(ci===th.outline.length-1?' disabled style="opacity:.35"':'')+' title="تحت">↓</button></span>'+
+      '<button class="mini" type="button" data-batchchap="'+c.id+'" style="margin-inline-start:6px"'+(BATCH.running?' disabled':'')+'>أكمل الفصل</button>';
     return '<div class="chap" data-cid="'+c.id+'"><div class="chap-top"><span class="cnum'+(all?' done':'')+'">'+(all?'✓':arNum(ci+1))+'</span>'+
      '<div><h4>'+esc(c.title)+'</h4><div class="cmeta">'+arNum(words)+' كلمة'+(pgN?(' · '+arNum(pgN)+' صفحة'):'')+' · '+arNum(doneN)+' من '+arNum(c.sections.length)+(tgtC?(' · مستهدف '+arNum(tgtC)+' صفحة'):'')+'</div></div>'+
      moveBtn+
@@ -4079,7 +4081,8 @@ function viewThesis(host){
        '<div class="actions"><button class="mini p" data-gen="'+s.id+'">أكمل البحث</button><button class="mini" data-improve="'+s.id+'">حسّن الأسلوب</button><button class="mini" data-refs="'+s.id+'">اقترح مراجع للمبحث</button><button class="mini" data-del="'+s.id+'">امسح</button></div></div></div>';
      }).join('')+'</div>';
   }).join('')+
-  '<div class="actions no-print"><button class="btn ghost" id="addchap">+ ضيف فصل</button><button class="btn ghost" id="addsec">+ ضيف مبحث</button><button class="btn ghost" id="rebuild">إعادة اقتراح الهيكل</button></div></div>'+
+  '<div class="actions no-print"><button class="btn" id="batchall"'+(BATCH.running?' disabled':'')+'>'+(BATCH.running?'بيكتب…':'أكمل البحث كله')+'</button><button class="btn ghost" id="addchap">+ ضيف فصل</button><button class="btn ghost" id="addsec">+ ضيف مبحث</button><button class="btn ghost" id="rebuild">إعادة اقتراح الهيكل</button></div>'+
+  '<div class="small no-print" style="margin-top:8px">«أكمل البحث كله» بيكتب كل مبحث فاضي بالترتيب وبنصيب الصفحات، وبيحفظ بعد كل مبحث — تقدر توقفه في أي وقت وتكمّل من نفس المكان.</div></div>'+
   '<aside class="rail">'+
    '<div class="panel"><div style="display:flex;align-items:center;gap:13px"><div class="ring" style="background:conic-gradient(#EC4899 0 '+Math.round(st.pct*0.22)+'%, #7C3AED '+Math.round(st.pct*0.22)+'% '+st.pct+'%, var(--ringtrack) '+st.pct+'% 100%)"><b class="num">'+arNum(st.pct)+'٪</b></div>'+
    '<div><h3 style="margin:0">تقدّم الرسالة</h3><div style="font-size:11px;color:var(--muted);font-weight:600">'+arNum(st.done)+' من '+arNum(st.total)+' مبحث</div></div></div>'+
@@ -4219,6 +4222,11 @@ function wireThesis(host,th){
     if(t.id==='rebuild'){ (async function(){ if(await askConfirm('إعادة اقتراح الهيكل','إعادة اقتراح الهيكل هتمسح المباحث الحالية. متأكد؟','متأكد')){ var th3=T(); th3.outline=[]; buildOutline(th3); render(); } })(); return; }
     if(t.id==='addchap'){ (async function(){ var name=await askText('فصل جديد','اسم الفصل الجديد','','مثال: الفصل الثالث: الإطار الميداني'); if(name){ var th4=T(); th4.outline.push({id:uid(),title:name,sections:[{id:uid(),title:'مبحث أول',text:'',status:'new'}]}); save(); render(); toast('اتضاف الفصل'); } })(); return; }
     if(t.id==='addsec'){ (async function(){ var s2=await askText('مبحث جديد','اسم المبحث الجديد','','مثال: أداة الدراسة'); if(s2){ var th5=T(); var last=th5.outline[th5.outline.length-1]; last.sections.push({id:uid(),title:s2,text:'',status:'new'}); save(); render(); toast('اتضاف المبحث'); } })(); return; }
+    if(t.id==='batchall'){ runBatch(T(),'all'); return; }
+    if(t.id==='batchstop'){ BATCH.stop=true; toast('هيوقف بعد المبحث الحالي',3000); return; }
+    if(t.id==='batchclose'){ BATCH.reason=''; BATCH.lastErr=''; render(); return; }
+    var bc=t.closest('[data-batchchap]');
+    if(bc){ runBatch(T(),'chap',bc.getAttribute('data-batchchap')); return; }
     if(t.id==='tgtsave'){
       var thT=T();
       var v=String(($('#tgtp')||{}).value||'').replace(/[٠-٩]/g,function(d){return '٠١٢٣٤٥٦٧٨٩'.indexOf(d)}).replace(/[^0-9]/g,'');
@@ -4471,6 +4479,94 @@ function findParent(th,id){
     if(th.outline[i].sections.some(function(x){return x.id===id})) return th.outline[i];
   }
   return null;
+}
+function sleep(ms){ return new Promise(function(r){ setTimeout(r,ms); }); }
+var BATCH_BACKOFF=[15000,30000,60000];
+var BATCH={running:false,stop:false,chapId:'',secId:'',done:0,total:0,words:0,reason:'',lastErr:'',waitUntil:0,paceMs:4200};
+function chapById(th,id){ var o=null; (th.outline||[]).forEach(function(c){ if(c.id===id) o=c; }); return o; }
+function batchQueue(th,mode,chapId){
+  var out=[];
+  (th.outline||[]).forEach(function(c){
+    if(mode==='chap' && chapId && c.id!==chapId) return;
+    (c.sections||[]).forEach(function(sec){
+      var t=(sec.text||'').trim();
+      if(t.length>40) return;
+      out.push({chapId:c.id,secId:sec.id});
+    });
+  });
+  return out;
+}
+function batchBarHTML(th){
+  var running=BATCH.running, reason=BATCH.reason;
+  if(!running && !reason) return '';
+  var ch=BATCH.chapId?chapById(th,BATCH.chapId):null;
+  var sec=BATCH.secId?findSec(th,BATCH.secId):null;
+  var st=thStats(th);
+  var head='';
+  if(running){
+    var waiting=BATCH.waitUntil&&Date.now()<BATCH.waitUntil;
+    head='<b style="font-size:12.5px">'+(waiting?'بستنى الحصة المجانية…':'بيكتب دلوقتي:')+'</b> '+
+      (ch?esc(ch.title):'')+(sec?(' / '+esc(sec.title)):'');
+  }else{
+    head='<b style="font-size:12.5px">'+(reason==='خلصنا'?'خلصنا كل المباحث الفاضية ✓':('وقفنا: '+esc(reason)))+'</b>'+
+      (BATCH.lastErr?(' <span class="small">'+esc(clip(BATCH.lastErr,120))+'</span>'):'');
+  }
+  var pct=BATCH.total?Math.round(BATCH.done/BATCH.total*100):0;
+  return '<div class="panel no-print" id="batchbar" style="margin-bottom:14px;border:1.5px solid #7C3AED">'+
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'+
+      '<div style="flex:1 1 220px">'+head+
+        '<div class="small" style="margin-top:4px">'+arNum(BATCH.done)+' من '+arNum(BATCH.total)+' مبحث · '+arNum(st.words)+' كلمة · '+arNum(st.done)+' من '+arNum(st.total)+' مبحث مكتمل</div></div>'+
+      (running?'<button class="btn ghost" id="batchstop" type="button">وقف</button>'
+             :'<span style="display:flex;gap:8px"><button class="btn" id="batchall" type="button">كمّل من هنا</button><button class="btn ghost" id="batchclose" type="button">اقفل</button></span>')+
+    '</div>'+
+    '<div style="height:8px;border-radius:6px;background:var(--line);margin-top:10px;overflow:hidden">'+
+      '<div style="height:100%;width:'+pct+'%;background:linear-gradient(90deg,#A855F7,#7C3AED)"></div></div></div>';
+}
+async function runBatch(th,mode,chapId){
+  if(BATCH.running) return toast('فيه كتابة شغالة بالفعل — استنى أو دوس «وقف»');
+  if(!S.settings.key) return needKey();
+  var q=batchQueue(th,mode,chapId);
+  if(!q.length) return toast(mode==='chap'?'كل مباحث الفصل ده مكتوبة':'كل المباحث مكتوبة بالفعل');
+  BATCH.running=true; BATCH.stop=false; BATCH.reason=''; BATCH.lastErr=''; BATCH.waitUntil=0;
+  BATCH.done=0; BATCH.total=q.length; BATCH.startedAt=Date.now();
+  render();
+  var fails=0, written=0;
+  for(var i=0;i<q.length;i++){
+    if(BATCH.stop){ BATCH.reason='وقفت بنفسك'; break; }
+    var it=q[i], ch=chapById(th,it.chapId), sec=findSec(th,it.secId);
+    if(!ch||!sec) continue;
+    BATCH.chapId=ch.id; BATCH.secId=sec.id; render();
+    try{
+      var txt=await genSection(th,ch,sec);
+      sec.text=txt; sec.status='done'; save();
+      BATCH.done++; written++; fails=0; BATCH.waitUntil=0;
+      recent('thesis','مبحث: '+sec.title,ch.title,'#/thesis');
+      render();
+      await sleep(BATCH.paceMs);
+    }catch(e){
+      var code=e&&e.status;
+      var quota=(code===429||code===500||code===503||/quota|rate limit|RESOURCE_EXHAUSTED/i.test(String((e&&e.message)||'')));
+      if(quota){
+        fails++;
+        if(fails>3){
+          BATCH.reason='وصلنا لحد الحصة المجانية من Gemini';
+          BATCH.lastErr=errText(e); BATCH.waitUntil=0; break;
+        }
+        var waitMs=BATCH_BACKOFF[Math.min(fails-1,BATCH_BACKOFF.length-1)];
+        BATCH.waitUntil=Date.now()+waitMs;
+        render();
+        await sleep(waitMs);
+        i--;
+        continue;
+      }
+      BATCH.reason='حصل خطأ في «'+sec.title+'»'; BATCH.lastErr=errText(e); BATCH.waitUntil=0; break;
+    }
+  }
+  BATCH.running=false; BATCH.chapId=''; BATCH.secId=''; BATCH.waitUntil=0;
+  if(!BATCH.reason) BATCH.reason='خلصنا';
+  save(); render();
+  if(BATCH.reason==='خلصنا') toast('اتكتب '+arNum(written)+' مبحث جديد — كمّل المراجعة',4200);
+  else toast(BATCH.reason+' — المكتوب محفوظ، وتقدر تكمّل من نفس الزرار',5200);
 }
 async function genOne(th,sid,btn){
   if(!S.settings.key) return needKey();
