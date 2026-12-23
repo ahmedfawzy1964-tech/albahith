@@ -2084,17 +2084,51 @@ function findParent(th,id){
   }
   return null;
 }
+function secMsg(sid,msg,kind){
+  try{
+    var el=document.querySelector('.sec[data-sid="'+sid+'"]'); if(!el) return;
+    var b=el.querySelector('.sec-b'); if(!b) return;
+    var old=b.querySelector('.secmsg'); if(old) old.parentNode.removeChild(old);
+    if(!msg) return;
+    var d=document.createElement('div');
+    d.className='secmsg';
+    d.style.cssText='margin:6px 0 0;padding:8px 10px;border-radius:10px;font-size:11.5px;line-height:1.8;border:1px solid '+(kind==='ok'?'#BBF7D0':'#FCA5A5')+';background:'+(kind==='ok'?'#F0FDF4':'#FEF2F2')+';color:'+(kind==='ok'?'#166534':'#991B1B');
+    d.textContent=msg;
+    b.insertBefore(d,b.firstChild.nextSibling||null);
+    el.classList.add('open');
+  }catch(e){}
+}
+function patchSec(sid,sec){
+  try{
+    var el=document.querySelector('.sec[data-sid="'+sid+'"]'); if(!el) return;
+    var ta=el.querySelector('textarea[data-t]'); if(ta) ta.value=sec.text||'';
+    var w=(sec.text||'').split(/\s+/).filter(Boolean).length;
+    var wc=el.querySelector('.wc'); if(wc) wc.textContent=w?arNum(w)+' كلمة':'فاضي';
+    var dot=el.querySelector('.dotst'); if(dot) dot.className='dotst '+(sec.status||'new');
+    el.classList.add('open');
+  }catch(e){}
+}
 async function genOne(th,sid,btn){
   if(!S.settings.key) return needKey();
   var sec=findSec(th,sid), ch=findParent(th,sid); if(!sec||!ch) return;
   var old=btn.innerHTML; btn.disabled=true; btn.innerHTML='<span class="spin"></span> بيكتب…';
+  /* نحفظ أي نص مكتوب بإيده قبل الطلب عشان ما يتضيعش */
+  try{
+    var el0=document.querySelector('.sec[data-sid="'+sid+'"] textarea[data-t]');
+    if(el0 && el0.value!==sec.text){ sec.text=el0.value; sec.status=el0.value.trim()?(sec.status==='done'?'done':'wip'):'new'; save(); }
+  }catch(e){}
+  secMsg(sid,'');
   try{
     var txt=await genSection(th,ch,sec);
     sec.text=txt; sec.status='done'; save();
-    recent('thesis','مبحث: '+sec.title,ch.title,'#/thesis');
-    render();
+    try{ recent('thesis','مبحث: '+sec.title,ch.title,'#/thesis'); }catch(e3){}
+    patchSec(sid,sec);
     toast('اتكتب '+arNum(txt.split(/\s+/).filter(Boolean).length)+' كلمة');
-  }catch(e){ toast(errText(e),4200); btn.disabled=false; btn.innerHTML=old; }
+  }catch(e){
+    secMsg(sid,errText(e),'err');
+    toast(errText(e),5000);
+  }
+  finally{ if(btn){ btn.disabled=false; btn.innerHTML=old; } }
 }
 async function improve(th,sid,btn){
   if(!S.settings.key) return needKey();
@@ -2102,8 +2136,9 @@ async function improve(th,sid,btn){
   var old=btn.innerHTML; btn.disabled=true; btn.innerHTML='<span class="spin"></span>';
   try{
     var r=await ai('حسّن أسلوب النص الأكاديمي التالي: خلي الجمل أدق وأقصر، شيل الحشو، حافظ على المعنى والأرقام والتوثيق كما هو. اكتب النص المحسّن بس.\n\n"""\n'+sec.text+'\n"""');
-    sec.text=r; sec.status='done'; save(); render(); toast('اتحسّن الأسلوب');
-  }catch(e){ toast(errText(e),4200); btn.disabled=false; btn.innerHTML=old; }
+    sec.text=r; sec.status='done'; save(); patchSec(sid,sec); toast('اتحسّن الأسلوب');
+  }catch(e){ secMsg(sid,errText(e),'err'); toast(errText(e),5000); }
+  finally{ btn.disabled=false; btn.innerHTML=old; }
 }
 
 /* ---------------- home ---------------- */
@@ -2340,7 +2375,20 @@ function route(){
   updateKeyChip();
   resetScroll();
 }
-function render(){ route(); }
+var OPEN_SECS=[];
+function rememberOpen(){
+  try{
+    var ids=[];
+    document.querySelectorAll('.sec.open').forEach(function(el){ var id=el.getAttribute('data-sid'); if(id) ids.push(id); });
+    OPEN_SECS=ids;
+  }catch(e){}
+}
+function applyOpen(){
+  try{
+    OPEN_SECS.forEach(function(id){ var el=document.querySelector('.sec[data-sid="'+id+'"]'); if(el) el.classList.add('open'); });
+  }catch(e){}
+}
+function render(){ rememberOpen(); var y=window.scrollY; route(); applyOpen(); try{ window.scrollTo(0,y); }catch(e){} }
 
 /* ---------------- boot ---------------- */
 applyTheme();
