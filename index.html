@@ -1493,7 +1493,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.29';
+var APP_VER='3.30';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -1833,12 +1833,19 @@ const AISYS=[
  '3) ما تعيدش كتابة النص المدخل بالكامل بدون داعي، ونفّذ المطلوب بس.',
  '4) نظّم الإجابة بعناوين ونقاط قصيرة، بدون حشو ولا مقدمات إنشائية.'
 ].join('\n');
+function providerMsg(txt){
+  try{ var j=JSON.parse(txt); var m=(j&&j.error&&(j.error.message||j.error.status))||''; if(m) return String(m); }catch(e){}
+  return String(txt||'');
+}
 function aiErr(status,txt){
-  if(status===400||status===403) return 'المفتاح مرفوض أو مش مفعّل. راجع المفتاح في الإعدادات (لازم يكون مفتاح Gemini API من AI Studio).';
-  if(status===404) return 'الموديل ده مش متاح على مفتاحك. افتح الإعدادات واختار موديل تاني أو اضغط «جِب الموديلات».';
-  if(status===429) return 'وصلت لحد الاستخدام المجاني للمفتاح. استنى شوية أو استخدم مفتاح تاني.';
-  if(status===500||status===503) return 'خدمة Gemini مش متاحة دلوقتي. جرّب بعد شوية.';
-  return 'خطأ من Gemini ('+status+'): '+clip(txt,180);
+  var pm=clip(providerMsg(txt),260);
+  var base='';
+  if(status===400||status===403) base='المفتاح مرفوض أو الطلب غير صالح';
+  else if(status===404) base='الموديل ده مش متاح على مفتاحك';
+  else if(status===429) base='وصلت لحد الاستخدام المجاني للمفتاح';
+  else if(status===500||status===503) base='خدمة Gemini مش متاحة دلوقتي';
+  else base='خطأ من Gemini';
+  return base+' ('+status+')'+(pm?(' — رد جوجل: '+pm):'');
 }
 async function aiModels(key){
   const k=key||S.settings.key;
@@ -1846,16 +1853,31 @@ async function aiModels(key){
   const j=await getJSON(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(k)}&pageSize=100`);
   return (j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes('generateContent')).map(m=>m.name.replace(/^models\//,''));
 }
+var MODELS_CACHE={key:'',list:[],at:0};
+async function aiModelList(force){
+  var k=S.settings.key;
+  if(!force && MODELS_CACHE.key===k && MODELS_CACHE.list.length && (Date.now()-MODELS_CACHE.at)<6*3600e3) return MODELS_CACHE.list;
+  var list=await aiModels(k);
+  MODELS_CACHE={key:k,list:(list||[]),at:Date.now()};
+  return MODELS_CACHE.list;
+}
+function isTextModel(m){
+  if(!/gemini/i.test(m)) return false;
+  if(/embedding|embed|aqa|imagen|veo|tts|image|audio|live|learnlm/i.test(m)) return false;
+  return true;
+}
 function pickModel(list){
-  const pref=['gemini-2.5-flash','gemini-2.0-flash','gemini-flash-latest','gemini-1.5-flash','gemini-pro'];
-  for(const p of pref) if(list.includes(p)) return p;
-  return list.find(m=>/gemini/i.test(m))||list[0]||'';
+  var ok=(list||[]).filter(isTextModel);
+  var pref=['gemini-2.5-flash','gemini-2.0-flash','gemini-flash-latest','gemini-1.5-flash'];
+  for(var i=0;i<pref.length;i++){ if(ok.indexOf(pref[i])>-1) return pref[i]; }
+  var flash=ok.filter(function(m){ return /flash/i.test(m); });
+  return flash[0]||ok[0]||'';
 }
 async function ai(prompt,opt){
   opt=opt||{};
   if(!S.settings.key) throw new Error('NOKEY');
   if(!S.settings.model){
-    try{ S.settings.model=pickModel(await aiModels()); save(); }catch(e){ throw new Error('NO_MODEL'); }
+    try{ S.settings.model=pickModel(await aiModelList(true)); save(); }catch(e){ throw new Error('NO_MODEL'); }
   }
   const call=async(model,tryIdx)=>{
     tryIdx=tryIdx||0;
@@ -1883,7 +1905,7 @@ async function ai(prompt,opt){
       }else{ clearTimeout(tmo); throw err; }
     }
     clearTimeout(tmo);
-    if(!r.ok){ const t=await r.text(); const e=new Error(aiErr(r.status,t)); e.status=r.status; throw e; }
+    if(!r.ok){ const t=await r.text(); const e=new Error(aiErr(r.status,t)); e.status=r.status; e.raw=t; throw e; }
     const j=await r.json();
     const c=(j.candidates||[])[0];
     const parts=(c&&c.content&&c.content.parts)||[];
@@ -1891,17 +1913,23 @@ async function ai(prompt,opt){
     const cut=(c&&c.finishReason==='MAX_TOKENS');
     if(!text||cut){
       if(tryIdx===0){ return await call(model,1); }   /* محاولة تانية بميزانية أكبر وبدون تفكير */
-      const e3=new Error(cut?'الموديل قطع النص عند حد الطول. جرّب تاني أو قلّل الصفحات المطلوبة للمبحث.':'رد فاضي من الموديل. جرّب تاني أو قصّر النص.');
-      e3.status=422; throw e3;
+      const fr=(c&&c.finishReason)||'';
+      const blocked=(j.promptFeedback&&j.promptFeedback.blockReason)||'';
+      const why = cut ? 'الموديل قطع النص عند حد الطول'
+                : ((fr==='SAFETY'||blocked) ? 'جوجل رفضت توليد المحتوى (SAFETY)' : 'رد فاضي من الموديل');
+      const e3=new Error(why+' — جرّب تاني'+(fr?(' · finishReason: '+fr):'')+(blocked?(' · blockReason: '+blocked):''));
+      e3.status=422; e3.raw=JSON.stringify({finishReason:fr,blockReason:blocked}); throw e3;
     }
     return text;
   };
   try{ return await call(S.settings.model,0); }
   catch(e){
-    if(e.status===404){
-      const list=await aiModels().catch(()=>[]);
+    const raw=String(e.raw||e.message||'');
+    const modelProblem = e.status===404 || (e.status===400 && /model|not found|not supported|invalid/i.test(raw));
+    if(modelProblem){
+      const list=await aiModelList(true).catch(()=>[]);
       const alt=pickModel(list.filter(m=>m!==S.settings.model));
-      if(alt){ S.settings.model=alt; save(); return call(alt); }
+      if(alt){ S.settings.model=alt; save(); return await call(alt,0); }
     }
     throw e;
   }
@@ -3732,6 +3760,16 @@ function wordsPerPage(th){
   var w=300*(14/f.body)*(1.5/f.lh);
   return Math.max(140,Math.min(600,Math.round(w)));
 }
+function lastErrHTML(){
+  var le=S.settings&&S.settings.lastErr;
+  if(!le||!le.msg) return '';
+  return '<div class="panel no-print" style="margin-bottom:14px;border:1.5px solid #DC2626">'+
+    '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px">'+
+    '<div style="flex:1 1 200px"><b style="font-size:12.5px;color:#B91C1C">آخر محاولة كتابة ما نجحتش</b>'+
+    '<div class="small" style="margin-top:6px;line-height:1.8">'+esc(le.msg)+'</div>'+
+    '<div class="small" style="margin-top:4px;opacity:.75">الموديل: '+esc(le.model||'-')+' · '+esc(le.when||'')+'</div></div>'+
+    '<button class="mini" id="lasterrclear" type="button">مسح</button></div></div>';
+}
 function targetPagesPanelHTML(th,curP,wpp){
   var t=+((th.meta||{}).targetPages||0);
   var b=secBudget(th);
@@ -4180,6 +4218,7 @@ function viewThesis(host){
   '<p>'+esc([th.meta.student?('إعداد: '+th.meta.student):'',th.meta.degree,th.meta.college,th.meta.dept,th.meta.spec].filter(Boolean).join(' · '))+'</p>'+
   '<div class="tags"><span class="tag ok">'+ic('check')+' '+arNum(st.done)+' من '+arNum(st.total)+' مبحث</span><span class="tag">'+arNum(st.words)+' كلمة</span><span class="tag">'+arNum(cs?cs.totalPages:0)+' صفحة'+(minP?((' من '+arNum(minP))):'')+'</span></div></div></div>'+
   targetPagesPanelHTML(th,curP,wpp)+
+  lastErrHTML()+
   '<div class="panel no-print" id="thfindbox" style="display:none;margin-bottom:14px"><div class="frow"><div class="fld wide"><label>بحث في كل مباحث الرسالة</label><input class="inp" id="thq" data-dir="auto" placeholder="كلمة أو جملة…"></div></div>'+
   '<div class="actions"><button class="btn" id="thfindgo">'+ic('search')+' ابحث</button><button class="btn ghost" id="thfindclose">اقفل</button></div><div id="thfindres"></div></div>'+
   '<div class="hint no-print" style="margin-bottom:16px">'+ic('shield')+' شغلك بيتحفظ تلقائي على جهازك، وزرار «حفظ في شغلي» بيثبّت نسخة تقدر ترجع لها أو تبدأ رسالة تانية من غير ما تخسرها.</div>'+
@@ -4370,6 +4409,7 @@ function wireThesis(host,th){
     if(t.id==='rebuild'){ (async function(){ if(await askConfirm('إعادة اقتراح الهيكل','إعادة اقتراح الهيكل هتمسح المباحث الحالية. متأكد؟','متأكد')){ var th3=T(); th3.outline=[]; buildOutline(th3); render(); } })(); return; }
     if(t.id==='addchap'){ (async function(){ var name=await askText('فصل جديد','اسم الفصل الجديد','','مثال: الفصل الثالث: الإطار الميداني'); if(name){ var th4=T(); th4.outline.push({id:uid(),title:name,sections:[{id:uid(),title:'مبحث أول',text:'',status:'new'}]}); save(); render(); toast('اتضاف الفصل'); } })(); return; }
     if(t.id==='addsec'){ (async function(){ var s2=await askText('مبحث جديد','اسم المبحث الجديد','','مثال: أداة الدراسة'); if(s2){ var th5=T(); var last=th5.outline[th5.outline.length-1]; last.sections.push({id:uid(),title:s2,text:'',status:'new'}); save(); render(); toast('اتضاف المبحث'); } })(); return; }
+    if(t.id==='lasterrclear'){ S.settings.lastErr=null; save(); render(); return; }
     if(t.id==='tgtsave'){
       var thT=T();
       var v=String(($('#tgtp')||{}).value||'').replace(/[٠-٩]/g,function(d){return '٠١٢٣٤٥٦٧٨٩'.indexOf(d)}).replace(/[^0-9]/g,'');
@@ -4646,11 +4686,17 @@ async function genOne(th,sid,btn){
   var old=btn.innerHTML; btn.disabled=true; btn.innerHTML='<span class="spin"></span> بيكتب…';
   try{
     var txt=await genSection(th,ch,sec);
-    sec.text=txt; sec.status='done'; save();
+    sec.text=txt; sec.status='done';
+    S.settings.lastErr=null; save();
     recent('thesis','مبحث: '+sec.title,ch.title,'#/thesis');
     render();
     toast('اتكتب '+arNum(txt.split(/\s+/).filter(Boolean).length)+' كلمة');
-  }catch(e){ toast(errText(e),4200); btn.disabled=false; btn.innerHTML=old; }
+  }catch(e){
+    S.settings.lastErr={msg:errText(e),model:S.settings.model||'',when:new Date().toLocaleString('ar-EG')};
+    try{ save(); }catch(e2){}
+    toast(errText(e),7000);
+    try{ render(); }catch(e2){}
+  }
 }
 async function improve(th,sid,btn){
   if(!S.settings.key) return needKey();
