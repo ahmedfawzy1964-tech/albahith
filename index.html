@@ -1493,7 +1493,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.26';
+var APP_VER='3.27';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -1857,23 +1857,30 @@ async function ai(prompt,opt){
   if(!S.settings.model){
     try{ S.settings.model=pickModel(await aiModels()); save(); }catch(e){ throw new Error('NO_MODEL'); }
   }
-  const call=async(model)=>{
+  const call=async(model,tryIdx)=>{
+    tryIdx=tryIdx||0;
     const ac=(typeof AbortController!=='undefined')?new AbortController():null;
-    const tmo=setTimeout(function(){ try{ if(ac) ac.abort(); }catch(e){} },opt.timeout||180000);
+    const tmo=setTimeout(function(){ try{ if(ac) ac.abort(); }catch(e){} },opt.timeout||300000);
+    const big=(tryIdx>0)&&/2\.5|2-5/.test(String(model));
+    const gen={temperature:(opt.temp==null?0.35:opt.temp),maxOutputTokens:big?24576:(opt.max||8192)};
+    if(tryIdx>0&&/2\.5|2-5/.test(String(model))) gen.thinkingConfig={thinkingBudget:0};
     const body={
       systemInstruction:{parts:[{text:AISYS}]},
       contents:[{role:'user',parts:[{text:prompt}]}],
-      generationConfig:{temperature:(opt.temp==null?0.35:opt.temp),maxOutputTokens:opt.max||8192}
+      generationConfig:gen
     };
+    var url=`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(S.settings.key)}`;
+    var init={method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)};
     let r;
     try{
-      r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(S.settings.key)}`,{
-        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:ac?ac.signal:undefined
-      });
+      r=await fetch(url,ac?Object.assign({signal:ac.signal},init):init);
     }catch(err){
-      clearTimeout(tmo);
-      if(err&&err.name==='AbortError'){ const e2=new Error('الموديل اتأخر أكتر من ٣ دقايق ووقفنا الطلب. جرّب تاني.'); e2.status=408; throw e2; }
-      throw err;
+      if(err&&err.name==='AbortError'){ clearTimeout(tmo); const e2=new Error('الموديل اتأخر ووقفنا الطلب. جرّب تاني.'); e2.status=408; throw e2; }
+      /* بعض إصدارات WebView القديمة بترفض خيار signal — نجرّب تاني من غيره */
+      if(ac){
+        try{ r=await fetch(url,init); }
+        catch(err2){ clearTimeout(tmo); throw err2; }
+      }else{ clearTimeout(tmo); throw err; }
     }
     clearTimeout(tmo);
     if(!r.ok){ const t=await r.text(); const e=new Error(aiErr(r.status,t)); e.status=r.status; throw e; }
@@ -1881,10 +1888,15 @@ async function ai(prompt,opt){
     const c=(j.candidates||[])[0];
     const parts=(c&&c.content&&c.content.parts)||[];
     const text=parts.map(p=>p.text||'').join('\n').trim();
-    if(!text) throw new Error('رد فاضي من الموديل. جرّب تاني أو قصّر النص.');
+    const cut=(c&&c.finishReason==='MAX_TOKENS');
+    if(!text||cut){
+      if(tryIdx===0){ return await call(model,1); }   /* محاولة تانية بميزانية أكبر وبدون تفكير */
+      const e3=new Error(cut?'الموديل قطع النص عند حد الطول. جرّب تاني أو قلّل الصفحات المطلوبة للمبحث.':'رد فاضي من الموديل. جرّب تاني أو قصّر النص.');
+      e3.status=422; throw e3;
+    }
     return text;
   };
-  try{ return await call(S.settings.model); }
+  try{ return await call(S.settings.model,0); }
   catch(e){
     if(e.status===404){
       const list=await aiModels().catch(()=>[]);
@@ -3041,7 +3053,7 @@ function thContext(th){
   return 'بيانات الرسالة:\n- العنوان: '+(m.title||'بدون عنوان')+'\n- الكلية: '+(m.college||'-')+' · القسم: '+(m.dept||'-')+' · التخصص: '+(m.spec||'-')+
   '\n- المنهج: '+(m.method||'-')+' · العينة: '+(m.sample||'-')+' · اللغة: '+(m.lang||'عربي')+'\n- نمط التوثيق: '+STYLE_LABEL[m.cite||'APA'];
 }
-var GEN_MAX_WORDS=3200;
+var GEN_MAX_WORDS=2400;
 function genTargetPhrase(th,section){
   var tw=targetWordsOf(pageTargets(th),section.id);
   if(tw<400) return 'بين ٧٠٠ و١٢٠٠ كلمة';
@@ -3053,13 +3065,168 @@ function genTargetPhrase(th,section){
   return s;
 }
 async function genSection(th,chapter,section){
+  if(!th||!chapter||!section) throw new Error('مبحث غير موجود');
   var prev=thText(th,6000);
   var p=thContext(th)+'\n\nهيكل الرسالة:\n'+th.outline.map(function(c){return '- '+c.title+': '+c.sections.map(function(s){return s.title}).join('، ')}).join('\n')+
   '\n\nاكتب مبحث «'+section.title+'» من «'+chapter.title+'» بمحتوى أكاديمي رصين، '+genTargetPhrase(th,section)+'، بأسلوب الرسائل الجامعية.'+
   '\nقواعد: استخدم توثيق '+STYLE_LABEL[th.meta.cite||'APA']+' داخل النص (اسم المؤلف، السنة) في المواضع اللي تحتاج سند، لكن ممنوع تخترع مراجع: اكتب [مرجع مطلوب: وصف المرجع] بدل أي مرجع مش متأكد منه.'+
   '\nما تعيدش كتابة المباحث السابقة، وابدأ مباشرة في الموضوع بدون مقدمة إنشائية.'+
   (prev?'\n\nالمكتوب سابقاً (للسياق، وما تعيدهوش):\n'+prev:'');
-  return await ai(p,{max:8192});
+  return await ai(p,{max:8192,timeout:360000});
+}
+/* ================= الخطة البحثية (دليل DBA — قسم إدارة الأعمال) ================= */
+var PROP_CONDITIONS=[
+ 'أن يتضمن العنوان ثلاثة متغيرات على الأقل تقع ضمن نطاق مقررات إدارة الأعمال، وتكون قابلة للتطبيق الفعلي على الشركات أو المنظمات، بعيدًا عن المتغيرات العامة غير المحددة.',
+ 'التأكيد على أن الباحث يُعدّ متخصصًا في إدارة منظمات الأعمال، أو الشركات، أو الأقسام والوحدات التنظيمية، وليس باحثًا في قضايا الاقتصاد الكلي.',
+ 'أن تندرج موضوعات البحث ضمن مجالات مرتبطة مباشرة بوظائف المدير المنظمة، مثل: التخطيط، والإدارة الاستراتيجية، والتنظيم، والإدارة المالية، والتسويق، والاستراتيجيات.',
+ 'الاعتماد على المنهجية العلمية والأكاديمية المقترحة والمعتمدة من القسم العلمي.'
+];
+var PROP_ITEMS=[
+ ['cover','صفحة الغلاف','Cover Page','عنوان البحث (متضمنًا ٣ متغيرات على الأقل) + اسم الباحث + الدرجة العلمية + العام الأكاديمي'],
+ ['intro','المقدمة','Introduction','فقرة لكل متغير + فقرة للربط بين المتغيرات مع بيان أهمية مجال التطبيق + فقرة توضح ما سيقوم به الباحث في الدراسة.'],
+ ['defs','المصطلحات الإجرائية للدراسة','Operational Definitions','تعريف دقيق ومحدد لكل متغير ومصطلح كما سيُستخدم ويُقاس فعليًا داخل الدراسة.'],
+ ['lit','الدراسات السابقة','Literature Review','استعراض منظم لأحدث الدراسات العربية والأجنبية المرتبطة بمتغيرات البحث.'],
+ ['gap','التعليق على الدراسات السابقة وتحديد الفجوة البحثية','Commentary & Research Gap','تحليل أوجه الاتفاق والاختلاف بين الدراسات السابقة، وتوضيح الفجوة التي ستستهدفها الدراسة الحالية.'],
+ ['explore','الدراسة الاستكشافية','Exploratory Study','عرض نتائج الاستطلاع المبدئي أو المقابلات التي أجراها الباحث للتحقق من وجود المشكلة في بيئة التطبيق.'],
+ ['problem','مشكلة البحث','Research Problem','صياغة دقيقة وواضحة للمشكلة العملية والنظرية التي تصدى الدراسة لحلها.'],
+ ['importance','أهمية البحث','Research Importance','توضيح القيمة المضافة للبحث على المستويين الأكاديمي (النظري) والتطبيقي (المهني).'],
+ ['objectives','أهداف البحث','Research Objectives','تحديد النتائج الملموسة التي يسعى الباحث إلى تحقيقها من خلال الدراسة.'],
+ ['hyp','الفروض البحثية','Research Hypotheses','صياغة العلاقات أو الفروق المتوقعة بين متغيرات البحث بشكل قابل للاختبار الإحصائي.'],
+ ['vars','المتغيرات البحثية','Research Variables','تصنيف وتحديد المتغيرات (المستقلة، التابعة، الوسيطة أو المعدلة).'],
+ ['model','نموذج البحث','Research Model & Diagram','رسم تخطيطي يوضح شبكة العلاقات بين متغيرات الدراسة وأبعادها.'],
+ ['method','المنهجية البحثية','Research Methodology','تحديد مجتمع الدراسة، وحجم ونوع العينة، وأدوات ومصادر جمع البيانات.'],
+ ['limits','حدود البحث','Research Limitations','بيان الحدود المكانية، الزمانية، والموضوعية (إن وجدت) في هذه المرحلة.'],
+ ['structure','هيكل البحث','Research Structure','تقسيم مبدئي لفصول ومباحث الرسالة.'],
+ ['refs','الهوامش والمراجع','Footnotes, Endnotes & References','توثيق كافة المصادر والمراجع العلمية وفق الأسلوب المعتمد بالقسم.'],
+ ['appendix','الملاحق','Appendices','أي أدوات أو قوائم استقصاء أو خطابات رسمية داعمة للخطة.']
+];
+function propMeta(th){
+  th.meta=th.meta||{};
+  if(!th.meta.proposal||typeof th.meta.proposal!=='object') th.meta.proposal={items:{}};
+  if(!th.meta.proposal.items||typeof th.meta.proposal.items!=='object') th.meta.proposal.items={};
+  return th.meta.proposal;
+}
+function propItem(k){ var it=null; PROP_ITEMS.forEach(function(x){ if(x[0]===k) it=x; }); return it; }
+function propDone(th){ var pm=propMeta(th), n=0; PROP_ITEMS.forEach(function(x){ if((pm.items[x[0]]||'').trim().length>40) n++; }); return n; }
+function propItemHTML(th,k){
+  var it=propItem(k), pm=propMeta(th), val=pm.items[k]||'';
+  var idx=0; PROP_ITEMS.forEach(function(x,i){ if(x[0]===k) idx=i+1; });
+  var done=val.trim().length>40;
+  return '<div class="panel" data-proprow="'+k+'" style="margin-bottom:10px">'+
+    '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">'+
+      '<div style="flex:1 1 220px"><b style="font-size:13px">'+arNum(idx)+'. '+esc(it[1])+'</b>'+
+        '<span class="small" style="margin-inline-start:6px">'+esc(it[2])+'</span>'+
+        '<div class="small" style="margin-top:4px">'+esc(it[3])+'</div></div>'+
+      '<span class="st '+(done?'ok':'new')+'">'+(done?'مكتمل':'فاضي')+'</span>'+
+    '</div>'+
+    '<textarea class="ta" data-prop="'+k+'" style="margin-top:8px;min-height:90px" placeholder="اكتب المكوّن ده، أو دوس «ولّد بالذكاء»…">'+esc(val)+'</textarea>'+
+    '<div class="actions" style="margin-top:6px"><button class="mini p" data-propgen="'+k+'" type="button">ولّد بالذكاء</button>'+
+    '<span class="small" data-propwc="'+k+'">'+(val.trim()?arNum(val.trim().split(/\s+/).filter(Boolean).length)+' كلمة':'')+'</span></div></div>';
+}
+function proposalBodyHTML(th){
+  var n=propDone(th), pct=Math.round(n/PROP_ITEMS.length*100);
+  return '<div class="panel" style="margin-bottom:12px;border:1.5px solid #7C3AED">'+
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'+
+      '<b style="font-size:13px">تقدّم الخطة: '+arNum(n)+' من '+arNum(PROP_ITEMS.length)+' مكوّن</b>'+
+      '<div class="actions" style="margin:0"><button class="btn" id="propgenall" type="button">'+(PROPB.run?'بيكتب…':'ولّد المكوّنات الفاضية')+'</button>'+
+      '<button class="btn ghost" id="proppdf" type="button">PDF</button><button class="btn ghost" id="propword" type="button">Word</button></div></div>'+
+    '<div style="height:8px;border-radius:6px;background:var(--line);margin-top:8px;overflow:hidden">'+
+      '<div style="height:100%;width:'+pct+'%;background:linear-gradient(90deg,#A855F7,#7C3AED)"></div></div>'+
+    (PROPB.run?('<div class="small" style="margin-top:8px">بيكتب: '+esc(PROPB.cur||'')+(PROPB.err?(' · '+esc(clip(PROPB.err,90))):'')+'</div>'):'')+
+    '</div>'+
+    '<div class="panel" style="margin-bottom:12px"><b style="font-size:12.5px">شروط عنوان البحث (دليل القسم)</b>'+
+      '<ol style="margin:8px 18px 0 0;padding:0;font-size:12px;line-height:1.9">'+PROP_CONDITIONS.map(function(c){return '<li>'+esc(c)+'</li>'}).join('')+'</ol></div>'+
+    PROP_ITEMS.map(function(x){ return propItemHTML(th,x[0]); }).join('');
+}
+var PROPB={run:false,stop:false,cur:'',err:''};
+function propRefresh(){
+  var host=document.getElementById('propbody');
+  if(host) host.innerHTML=proposalBodyHTML(S.thesis||{});
+}
+function openProposal(){
+  var th=S.thesis; if(!th) return;
+  var box=document.getElementById('thmodal'); if(!box) return;
+  box.innerHTML='<div style="position:fixed;inset:0;background:rgba(10,6,25,.62);z-index:130;overflow:auto;padding:14px 10px">'+
+    '<div style="max-width:680px;margin:0 auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:16px">'+
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h3 style="font-size:14px;font-weight:800;margin:0 0 10px">الخطة البحثية — دليل قسم إدارة الأعمال (DBA)</h3>'+
+    '<button class="btn ghost" id="propclose" type="button">اقفل</button></div>'+
+    '<div class="small" style="margin-bottom:10px">١٧ مكوّنًا بترتيب الدليل. كل مكوّن بيتحفظ مع بيانات الرسالة أول ما تكتبه.</div>'+
+    '<div id="propbody">'+proposalBodyHTML(th)+'</div></div></div>';
+}
+function propPrompt(th,k){
+  var it=propItem(k), pm=propMeta(th), prev='';
+  PROP_ITEMS.forEach(function(x){
+    if(x[0]===k) return;
+    var v=(pm.items[x[0]]||'').trim();
+    if(v) prev+='\n- '+x[1]+': '+clip(v,500);
+  });
+  return thContext(th)+'\n\nالمطلوب: كتابة مكوّن من مكوّنات «الخطة البحثية» لرسالة دكتوراه مهنية (DBA) في إدارة الأعمال.\n'+
+    'المكوّن: '+it[1]+' ('+it[2]+').\nما يجب أن يحتويه: '+it[3]+'\n'+
+    (prev?('\nمن باقي الخطة (للسياق، وما تعيدهوش):'+prev):'')+
+    '\n\nاكتب المكوّن ده بالعربي بأسلوب أكاديمي جاهز للجنة، بين ١٥٠ و٣٥٠ كلمة (إلا لو المكوّن محتاج تفصيل أكتر زي الدراسات السابقة فخليه أطول).'+
+    '\nقواعد: استخدم توثيق '+STYLE_LABEL[th.meta.cite||'APA']+' عند ذكر مرجع، وممنوع تخترع مراجع: اكتب [مرجع مطلوب: وصف المرجع] بدل أي مرجع مش متأكد منه. اكتب النص بس بدون عناوين إضافية.';
+}
+async function genProposalItem(k,btn){
+  if(!S.settings.key) return needKey();
+  var th=S.thesis||{}, pm=propMeta(th);
+  var old=btn?btn.innerHTML:'';
+  if(btn){ btn.disabled=true; btn.innerHTML='<span class="spin"></span> بيكتب…'; }
+  try{
+    var txt=await ai(propPrompt(th,k),{max:4096,timeout:240000});
+    pm.items[k]=txt; save();
+    if(typeof propRefresh==='function' && document.getElementById('propbody')) propRefresh();
+    else render();
+    toast('اتكتب: '+propItem(k)[1]);
+  }catch(e){
+    if(btn){ btn.disabled=false; btn.innerHTML=old; }
+    toast(errText(e),4600);
+  }
+}
+async function runProposalAll(){
+  if(PROPB.run) return toast('شغال بالفعل');
+  if(!S.settings.key) return needKey();
+  var th=S.thesis||{}, pm=propMeta(th);
+  var todo=PROP_ITEMS.filter(function(x){ return (pm.items[x[0]]||'').trim().length<=40; });
+  if(!todo.length) return toast('كل المكوّنات مكتوبة بالفعل');
+  PROPB.run=true; PROPB.stop=false; PROPB.err='';
+  try{
+    for(var i=0;i<todo.length;i++){
+      if(PROPB.stop){ PROPB.err='وقفت بنفسك'; break; }
+      PROPB.cur=todo[i][1]; propRefresh();
+      await sleep(40);
+      try{
+        var txt=await ai(propPrompt(th,todo[i][0]),{max:4096,timeout:240000});
+        pm.items[todo[i][0]]=txt; save(); PROPB.err='';
+        propRefresh();
+        await sleep(2500);
+      }catch(e){
+        PROPB.err=errText(e);
+        var code=e&&e.status;
+        if(code===429){ await sleep(15000); i--; }
+        else { await sleep(1200); }
+      }
+    }
+  }finally{
+    PROPB.run=false; PROPB.cur=''; save();
+    try{ propRefresh(); }catch(e){}
+  }
+  toast(PROPB.err?('وقفنا: '+PROPB.err):'خلصنا المكوّنات الفاضية',5000);
+}
+function proposalBlocks(th){
+  var b=[], pm=propMeta(th), m=th.meta||{};
+  b.push({t:'title',text:'خطة البحث'});
+  b.push({t:'sub',text:(m.title||'')});
+  b.push({t:'sub',text:[m.student,m.degree,m.college,m.dept,m.uni].filter(Boolean).join(' · ')});
+  PROP_ITEMS.forEach(function(x,i){
+    var v=(pm.items[x[0]]||'').trim();
+    if(!v) return;
+    b.push({t:'h2',text:arNum(i+1)+'. '+x[1]});
+    v.replace(/\r/g,'').split(/\n{2,}/).forEach(function(par){
+      var t2=par.replace(/\s+/g,' ').trim();
+      if(t2) b.push({t:'p',text:t2});
+    });
+  });
+  return b;
 }
 /* ================= 3.10: مستند الرسالة (غلاف · فهرس · صفحات · ترويسة وترقيم) ================= */
 var PAGE_W=688, PAGE_H=1002, PXMM=3.7795;
@@ -4059,6 +4226,7 @@ function viewThesis(host){
   '<button class="btn ghost" id="covprev">الغلاف</button>'+
   '<button class="btn ghost" id="thfind">بحث في الرسالة</button>'+
   '<button class="btn ghost" id="fmtgo">تنسيق الرسالة</button>'+
+  '<button class="btn ghost" id="propgo">الخطة البحثية</button>'+
   '<button class="btn ghost" id="examgo">نموذج التحكيم</button>'+
   '<button class="btn ghost" id="apvgo">نموذج التشكيل</button>'+
   '<span class="sep"></span>'+
@@ -4232,6 +4400,13 @@ function wireThesis(host,th){
     if(t.id==='rebuild'){ (async function(){ if(await askConfirm('إعادة اقتراح الهيكل','إعادة اقتراح الهيكل هتمسح المباحث الحالية. متأكد؟','متأكد')){ var th3=T(); th3.outline=[]; buildOutline(th3); render(); } })(); return; }
     if(t.id==='addchap'){ (async function(){ var name=await askText('فصل جديد','اسم الفصل الجديد','','مثال: الفصل الثالث: الإطار الميداني'); if(name){ var th4=T(); th4.outline.push({id:uid(),title:name,sections:[{id:uid(),title:'مبحث أول',text:'',status:'new'}]}); save(); render(); toast('اتضاف الفصل'); } })(); return; }
     if(t.id==='addsec'){ (async function(){ var s2=await askText('مبحث جديد','اسم المبحث الجديد','','مثال: أداة الدراسة'); if(s2){ var th5=T(); var last=th5.outline[th5.outline.length-1]; last.sections.push({id:uid(),title:s2,text:'',status:'new'}); save(); render(); toast('اتضاف المبحث'); } })(); return; }
+    if(t.id==='propgo'){ openProposal(); return; }
+    if(t.id==='propclose'){ var pb=document.getElementById('thmodal'); if(pb) pb.innerHTML=''; render(); return; }
+    if(t.id==='propgenall'){ runProposalAll(); return; }
+    if(t.id==='proppdf'){ printBlocks('خطة البحث', proposalBlocks(T())); return; }
+    if(t.id==='propword'){ exportDocx('خطة البحث', proposalBlocks(T()), logoBytes(T())); return; }
+    var pg=t.closest('[data-propgen]');
+    if(pg){ genProposalItem(pg.getAttribute('data-propgen'), pg); return; }
     if(t.id==='batchall'){ runBatch(T(),'all'); return; }
     if(t.id==='batchstop'){ BATCH.stop=true; toast('هيوقف بعد المبحث الحالي',3000); return; }
     if(t.id==='batchclose'){ BATCH.reason=''; BATCH.lastErr=''; render(); return; }
@@ -4466,6 +4641,15 @@ function wireThesis(host,th){
     if(ta2){ ta2.focus(); try{ ta2.setSelectionRange(at,at+30); }catch(e){} }
   });
   host.addEventListener('input',function(ev){
+    var pa=ev.target.closest('[data-prop]');
+    if(pa){
+      var pth=S.thesis||{}; var pm=propMeta(pth);
+      pm.items[pa.getAttribute('data-prop')]=pa.value;
+      var wcp=document.querySelector('[data-propwc="'+pa.getAttribute('data-prop')+'"]');
+      if(wcp){ var w2=pa.value.trim().split(/\s+/).filter(Boolean).length; wcp.textContent=w2?arNum(w2)+' كلمة':''; }
+      clearTimeout(saveT); saveT=setTimeout(save,600);
+      return;
+    }
     var ta=ev.target.closest('[data-t]'); if(!ta) return;
     var cur=T();
     var sec=findSec(cur,ta.getAttribute('data-t')); if(!sec) return;
@@ -4539,7 +4723,8 @@ function batchBarInner(th){
   return '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'+
       '<div style="flex:1 1 220px">'+head+
         '<div class="small" style="margin-top:4px">'+arNum(BATCH.done)+' من '+arNum(BATCH.total)+' مبحث · '+arNum(st.words)+' كلمة · '+arNum(st.done)+' من '+arNum(st.total)+' مبحث مكتمل'+
-        (BATCH.attempt>1?(' · محاولة '+arNum(BATCH.attempt)):'')+(BATCH.skipped?(' · اتخطينا '+arNum(BATCH.skipped)):'')+'</div></div>'+
+        (BATCH.attempt>1?(' · محاولة '+arNum(BATCH.attempt)):'')+(BATCH.skipped?(' · اتخطينا '+arNum(BATCH.skipped)):'')+'</div>'+
+        (running&&BATCH.lastErr?('<div class="small" style="margin-top:4px;color:#B91C1C">آخر رسالة: '+esc(clip(BATCH.lastErr,140))+'</div>'):'')+'</div>'+
       (running?'<button class="btn ghost" id="batchstop" type="button">وقف</button>'
              :'<span style="display:flex;gap:8px"><button class="btn" id="batchall" type="button">كمّل من هنا</button><button class="btn ghost" id="batchclose" type="button">اقفل</button></span>')+
     '</div>'+
@@ -4635,7 +4820,7 @@ async function runBatch(th,mode,chapId){
     BATCH.reason='حصل خطأ غير متوقع'; BATCH.lastErr=errText(err);
   }finally{
     BATCH.running=false; BATCH.chapId=''; BATCH.secId=''; BATCH.waitUntil=0; BATCH.inflight=0;
-    if(!BATCH.reason) BATCH.reason='خلصنا';
+    if(!BATCH.reason) BATCH.reason = (written===0 && BATCH.skipped) ? 'مفيش نص اتكتب — الموديل رجّع رد فاضي أو خطأ' : 'خلصنا';
     try{ save(); }catch(e){}
     try{ render(); }catch(e){}
   }
