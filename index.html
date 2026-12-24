@@ -1499,7 +1499,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='3.36';
+var APP_VER='4.0';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -3083,7 +3083,6 @@ function thContext(th){
   return 'بيانات الرسالة:\n- العنوان: '+(m.title||'بدون عنوان')+'\n- الكلية: '+(m.college||'-')+' · القسم: '+(m.dept||'-')+' · التخصص: '+(m.spec||'-')+
   '\n- المنهج: '+(m.method||'-')+' · العينة: '+(m.sample||'-')+' · اللغة: '+(m.lang||'عربي')+'\n- نمط التوثيق: '+STYLE_LABEL[m.cite||'APA'];
 }
-var GEN_MAX_WORDS=2400;
 function secBudget(th){
   var t=+((th.meta||{}).targetPages||0);
   if(!t) return 0;
@@ -3823,17 +3822,6 @@ function targetPagesPanelHTML(th,curP,wpp){
       '<button class="btn" id="tgtsave" style="flex:0 0 auto">احفظ</button>'+
       (line?('<div class="small" style="flex:1 1 200px">'+line+'</div>'):'<div class="small" style="flex:1 1 200px">اكتب عدد صفحات الرسالة المطلوبة، والبرنامج يحسب نصيب كل مبحث من الكلمات ويذكره للموديل وقت الكتابة.</div>')+
     '</div></div>';
-}
-function minPagesPanelHTML(minP,curP,wpp){
-  var pct=Math.min(100,Math.round(curP/minP*100));
-  var txt=curP>=minP ? ('وصلت للحد الأدنى ✓ ('+arNum(curP)+' صفحة)')
-                     : ('عندك '+arNum(curP)+' صفحة · ناقص '+arNum(minP-curP)+' صفحة ≈ '+arNum(Math.max(0,Math.round((minP-curP)*wpp)))+' كلمة');
-  return '<div class="panel no-print" style="margin-bottom:14px">'+
-    '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">'+
-    '<b style="font-size:12.5px">الحد الأدنى لصفحات الرسالة: '+arNum(minP)+' صفحة</b>'+
-    '<span class="small">'+txt+'</span></div>'+
-    '<div style="height:8px;border-radius:6px;background:var(--line);margin-top:8px;overflow:hidden">'+
-    '<div style="height:100%;width:'+pct+'%;background:linear-gradient(90deg,#A855F7,#7C3AED)"></div></div></div>';
 }
 function coverHTML(th){
   var m=th.meta||{}, t=coverTpl(th);
