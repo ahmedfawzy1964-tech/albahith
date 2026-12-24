@@ -1511,7 +1511,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='4.2';
+var APP_VER='4.3';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -2225,6 +2225,8 @@ const TOOLS=[
   desc:'تكتب بيانات المرجع مرة واحدة، ويطلعلك بصيغة APA أو MLA أو Chicago أو Vancouver أو Harvard أو ISO 690.'},
  {id:'reflist',name:'إنشاء قائمة المراجع',short:'ترتيب أبجدي وتصدير',group:'cite',icon:'list',tint:'t-teal',kind:'reflist',key:false,
   desc:'تضيف مراجعك، والنظام يرتبها أبجدياً ويطلعها بالنمط اللي تختاره.'},
+ {id:'clean',name:'تنضيف النص',short:'شيل الاقتباسات · صياغة بشرية',group:'write',icon:'spark',tint:'t-pink',kind:'clean',key:false,
+  desc:'يشيل علامات الاقتباس والمراجع داخل النص (أحمد، 2020 · [1] · أرقام الهوامش) ويرتّب المسافات، ويعيد الصياغة بأسلوب بشري بعيد عن طابع الذكاء الاصطناعي — على نص ملصوق أو على مبحث من رسالتك.'},
  {id:'convert',name:'تحويل المراجع لمنسّق',short:'لصق دفعة واحدة',group:'cite',icon:'translate',tint:'t-teal',kind:'batch',key:false,
   desc:'تلصق المراجع سطر لكل مرجع، ويطلعها بالنمط المطلوب.'},
 
@@ -5152,6 +5154,119 @@ function viewHelp(host){
    '<footer><div class="credit">الباحث الذكي · من إعداد وتنفيذ أحمد فوزى أحمد إبراهيم</div><div>نسخة أولى · 2026</div></footer>';
 }
 
+/* ---------------- 4.3: تنضيف النص ---------------- */
+function wordsOfText(t){ return String(t||'').trim()?String(t).trim().split(/\s+/).filter(Boolean).length:0; }
+function cleanCitations(src){
+  var s=String(src||''), cits=0, quotes=0;
+  s=s.replace(/\[[٠-٩0-9]{1,3}(?:\s*[\-,،]\s*[٠-٩0-9]{1,3})*\]/g,function(){cits++;return '';});
+  s=s.replace(/\^\s*[٠-٩0-9]{1,3}/g,function(){cits++;return '';});
+  s=s.replace(/[¹²³⁴⁵⁶⁷⁸⁹⁰]+/g,function(){cits++;return '';});
+  s=s.replace(/\(([^()]{0,90}?)\)/g,function(m,inner){
+    if(/[٠-٩0-9]{4}/.test(inner)) { cits++; return ''; }
+    if(/\b(pp?\.|vol\.|no\.|eds?\.)/i.test(inner)) { cits++; return ''; }
+    if(/(ص|صص)\s*[٠-٩0-9]/.test(inner)) { cits++; return ''; }
+    return m;
+  });
+  s=s.replace(/[«»”“\u2018\u2019\u201C\u201D]/g,function(){quotes++;return '';});
+  s=s.replace(/["']/g,function(){quotes++;return '';});
+  s=s.replace(/[ \t]{2,}/g,' ').replace(/\s+([،.,؛:!؟])/g,'$1').replace(/\(\s*\)/g,'')
+     .replace(/[ \t]+\n/g,'\n').replace(/\n{3,}/g,'\n\n').replace(/^\s+|\s+$/g,'');
+  return {text:s,citations:cits,quotes:quotes};
+}
+function cleanPrompt(src){
+  return 'أعد صياغة النص العربي التالي بأسلوب بشري طبيعي كما يكتبه باحث: نوّع طول الجمل (جمل قصيرة وجمل أطول)، '+
+    'شيل الحشو والوصلات المتكررة مثل «كما نلاحظ» و«من الجدير بالذكر» و«في سياق متصل» و«تجدر الإشارة»، '+
+    'وابعد عن الطابع الآلي المتماثل، وحافظ تمامًا على المعنى والمصطلحات العلمية والأرقام والأسماء. '+
+    'ممنوع تضيف أي معلومة أو مرجع جديد، وممنوع تحذف فكرة. اكتب النص المعاد صياغته فقط بدون أي تعليق.\n\n'+src;
+}
+function viewClean(host){
+  var t=TOOLMAP.clean||{name:'تنضيف النص'};
+  var secs=[];
+  try{ (S.thesis&&S.thesis.outline||[]).forEach(function(c){ (c.sections||[]).forEach(function(x){ secs.push({id:x.id,title:c.title+' — '+x.title}); }); }); }catch(e){}
+  host.innerHTML=toolHead(t)+
+   '<div class="panel">'+
+     '<div class="frow"><div class="fld wide"><label>النص</label><textarea class="ta tall" id="cin" placeholder="الصق النص هنا… أو اختار مبحث من رسالتك من القايمة تحت"></textarea></div></div>'+
+     '<div class="frow"><div class="fld wide"><label>أو اختار مبحث من الرسالة</label><select class="sel" id="csec">'+
+        '<option value="">— نص ملصوق —</option>'+
+        secs.map(function(x){ return '<option value="'+esc(x.id)+'">'+esc(x.title)+'</option>'; }).join('')+
+     '</select></div></div>'+
+     '<div class="chips" style="margin-top:6px">'+
+       '<label class="chk"><input type="checkbox" id="ccit" checked> شيل الاقتباسات والمراجع داخل النص</label>'+
+       '<label class="chk"><input type="checkbox" id="chum"> إعادة صياغة بأسلوب بشري</label>'+
+       '<button class="mini p" id="cboth" type="button">الاتنين مع بعض</button>'+
+     '</div>'+
+     '<div class="actions"><button class="btn" id="cgo" type="button">نظّف النص</button><button class="btn ghost" id="cclear" type="button">امسح</button></div>'+
+     '<div class="small" id="cstat" style="margin-top:8px"></div>'+
+     '<div class="hint">'+ic('shield')+' شيل الاقتباسات بيشتغل بدون مفتاح وبلا إنترنت. إعادة الصياغة محتاجة مفتاح Gemini (نفس مفاتيح البرنامج).</div>'+
+   '</div>'+
+   '<div id="cout"></div>';
+  var el=function(id){ return document.getElementById(id); };
+  var picked=function(){ var v=el('csec')?el('csec').value:''; if(!v) return null; return findSec(S.thesis,v); };
+  if(el('csec')) el('csec').addEventListener('change',function(){
+    var sec=picked(); if(sec && el('cin')) el('cin').value=sec.text||'';
+  });
+  if(el('cboth')) el('cboth').addEventListener('click',function(){
+    if(el('ccit')) el('ccit').checked=true; if(el('chum')) el('chum').checked=true; toast('اتفعّلوا الاتنين');
+  });
+  if(el('cclear')) el('cclear').addEventListener('click',function(){
+    if(el('cin')) el('cin').value=''; if(el('cout')) el('cout').innerHTML=''; if(el('cstat')) el('cstat').textContent='';
+  });
+  if(el('cgo')) el('cgo').addEventListener('click',function(){
+    var btn=el('cgo'), st=el('cstat'), out=el('cout');
+    var sec=picked();
+    var src=(el('cin').value||'').trim()||(sec?(sec.text||'').trim():'');
+    if(!src) return toast('الصق نص أو اختار مبحث');
+    var doCit=el('ccit').checked, doHum=el('chum').checked;
+    if(!doCit&&!doHum) return toast('اختار نوع التنضيف');
+    if(doHum&&!aiKeyList().length){
+      if(st) st.innerHTML='<span style="color:#B45309">إعادة الصياغة محتاجة مفتاح Gemini. ضيف مفتاح من الإعدادات — شيل الاقتباسات شغال بدون مفتاح.</span>';
+      if(!doCit) return;
+    }
+    var before=wordsOfText(src);
+    var cur=src, cits=0, quotes=0;
+    if(doCit){ var r=cleanCitations(cur); cur=r.text; cits=r.citations; quotes=r.quotes; }
+    var runHum=doHum&&aiKeyList().length;
+    var draw=function(finalText,note){
+      var after=wordsOfText(finalText);
+      out.innerHTML='<div class="panel"><div class="rowline" style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">'+
+        '<b style="font-size:13px">قبل: '+arNum(before)+' كلمة · بعد: '+arNum(after)+' كلمة</b>'+
+        (cits?('<span class="st wip">اتشال '+arNum(cits)+' مرجع/اقتباس</span>'):'')+
+        (quotes?('<span class="st wip">اتشالت '+arNum(quotes)+' علامة اقتباس</span>'):'')+
+        '</div>'+
+        (note?('<div class="small" style="margin-top:6px">'+esc(note)+'</div>'):'')+
+        '<div class="frow" style="margin-top:10px"><div class="fld wide"><label>النتيجة (تقدر تعدّلها قبل الاستبدال)</label>'+
+        '<textarea class="ta tall" id="cres">'+esc(finalText)+'</textarea></div></div>'+
+        '<div class="actions"><button class="btn ghost" id="ccopy" type="button">نسخ</button>'+
+        '<button class="btn ghost" id="cword" type="button">Word</button>'+
+        (sec?'<button class="btn" id="creplace" type="button">استبدل في المبحث</button>':'')+
+        '</div></div>';
+      if(el('ccopy')) el('ccopy').addEventListener('click',function(){ copyText(el('cres').value); toast('اتنسخ'); });
+      if(el('cword')) el('cword').addEventListener('click',function(){
+        exportDocx('تنضيف النص',[{t:'title',text:'نص منظّف'},{t:'p',text:el('cres').value}],null);
+      });
+      if(el('creplace')) el('creplace').addEventListener('click',function(){
+        var target=findSec(S.thesis,sec.id); if(!target) return toast('المبحث مش موجود');
+        target.text=el('cres').value; target.status=target.text.trim()?'done':'new';
+        save(); patchSection(sec.id,target); toast('اتستبدل في المبحث ✓');
+      });
+    };
+    if(!runHum){ draw(cur,''); return; }
+    btn.disabled=true; var oldTxt=btn.textContent; btn.textContent='بيصيغ…';
+    if(st) st.innerHTML='<span class="spin dark"></span> بيعيد الصياغة بأسلوب بشري…';
+    ai(cleanPrompt(cur),{max:4096,onStatus:function(m){ if(st) st.innerHTML='<span class="small">'+esc(m)+'</span>'; }})
+      .then(function(res){
+        if(st) st.textContent='';
+        draw(res,'اتعادت الصياغة بأسلوب بشري · المفتاح: «'+activeKeyLabel()+'» · الموديل: '+(S.settings.model||''));
+        btn.disabled=false; btn.textContent=oldTxt;
+      })
+      .catch(function(e){
+        if(st) st.innerHTML='<span style="color:#B91C1C">'+esc(errText(e))+'</span>';
+        draw(cur,'التنضيف بالقواعد اتنفّذ، وإعادة الصياغة فشلت: '+errText(e));
+        btn.disabled=false; btn.textContent=oldTxt;
+      });
+  });
+}
+
 /* ---------------- router ---------------- */
 function viewTool(host,id){
   var t=TOOLMAP[id];
@@ -5163,6 +5278,7 @@ function viewTool(host,id){
   else if(t.kind==='cite') viewCite(host);
   else if(t.kind==='reflist') viewReflist(host);
   else if(t.kind==='batch') viewBatch(host);
+  else if(t.kind==='clean') viewClean(host);
   else if(t.kind==='counter') viewCounter(host);
 }
 /* ---------------- visit counter: مجاني، بلا كوكيز وبلا بيانات شخصية ---------------- */
