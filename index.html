@@ -602,6 +602,18 @@ html[data-theme="dark"] header.top{background:rgba(12,8,25,.93)}
 .pdfdoc .pdf-tbl th,.pdfdoc .pdf-tbl td{border:1px solid #555;padding:6px 8px;text-align:center;line-height:1.7}
 .pdfdoc .pdf-tbl thead th{background:#f1f1f1;font-weight:700}
 .pdfdoc .pdf-tbl td:nth-child(2){text-align:right}
+
+/* ===== 4.2: sheets/overlays are solid, sit above the header, and never bleed ===== */
+.sheetwrap{position:fixed;inset:0;z-index:600;overflow:auto;-webkit-overflow-scrolling:touch;padding:0 10px 26px;background:rgba(10,6,25,.74)}
+.sheetwrap.centered{display:flex;align-items:center;justify-content:center;padding:16px}
+.sheet{max-width:680px;margin:0 auto;background:#FFFFFF;color:#1B1035;border:1px solid #E6E1F2;border-radius:18px;padding:0 16px 16px;box-shadow:0 30px 60px -30px rgba(0,0,0,.6)}
+html[data-theme="dark"] .sheet{background:#141024;color:#F4EFFF;border-color:#2C2145}
+.sheet.narrow{max-width:440px;width:100%}
+.sheet.wide{max-width:720px}
+.sheet-h{position:sticky;top:0;z-index:2;display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 0 10px;margin:0 0 10px;background:#FFFFFF;border-bottom:1px solid rgba(124,58,237,.18)}
+html[data-theme="dark"] .sheet-h{background:#141024}
+.sheet-h h3{margin:0;font-size:14px;font-weight:800;line-height:1.5}
+.sheet-h .btn{flex:0 0 auto}
 </style>
 </head>
 <body>
@@ -802,12 +814,12 @@ function askModal(o){
     var kind=o.kind||'text';
     var wrap=document.createElement('div');
     wrap.id='askbox';
-    wrap.setAttribute('style','position:fixed;inset:0;background:rgba(10,6,25,.62);z-index:200;display:flex;align-items:center;justify-content:center;padding:16px');
+    wrap.className='sheetwrap centered';
     var bodyHTML=(kind==='text')
       ? '<label style="font-size:12px;font-weight:700;color:var(--muted);display:block;margin-bottom:6px">'+esc(o.label||'')+'</label>'+
         '<input class="inp" id="ask_in" value="'+esc(o.value||'')+'" placeholder="'+esc(o.placeholder||'')+'">'
       : '<div style="font-size:13px;line-height:1.95">'+esc(o.message||'')+'</div>';
-    wrap.innerHTML='<div style="max-width:440px;width:100%;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:16px;box-shadow:0 26px 60px -22px rgba(0,0,0,.6)">'+
+    wrap.innerHTML='<div class="sheet narrow" style="padding:16px">'+
       (o.title?'<h3 style="font-size:14px;font-weight:800;margin:0 0 10px">'+esc(o.title)+'</h3>':'')+
       bodyHTML+
       '<div class="actions" style="margin-top:14px;display:flex;gap:8px;justify-content:flex-end">'+
@@ -1499,7 +1511,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='4.1';
+var APP_VER='4.2';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -3220,9 +3232,9 @@ function propRefresh(){
 function openProposal(){
   var th=S.thesis; if(!th) return;
   var box=document.getElementById('thmodal'); if(!box) return;
-  box.innerHTML='<div style="position:fixed;inset:0;background:rgba(10,6,25,.62);z-index:130;overflow:auto;padding:14px 10px">'+
-    '<div style="max-width:680px;margin:0 auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:16px">'+
-    '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h3 style="font-size:14px;font-weight:800;margin:0 0 10px">الخطة البحثية — دليل قسم إدارة الأعمال (DBA)</h3>'+
+  box.innerHTML='<div class="sheetwrap">'+
+    '<div class="sheet">'+
+    '<div class="sheet-h"><h3>الخطة البحثية — دليل قسم إدارة الأعمال (DBA)</h3>'+
     '<button class="btn ghost" id="propclose" type="button">اقفل</button></div>'+
     '<div class="small" style="margin-bottom:10px">١٧ مكوّنًا بترتيب الدليل. كل مكوّن بيتحفظ مع بيانات الرسالة أول ما تكتبه.</div>'+
     '<div id="propbody">'+proposalBodyHTML(th)+'</div></div></div>';
@@ -4560,9 +4572,9 @@ function wireThesis(host,th){
       var map={a_name:'name',a_faculty:'faculty',a_sector:'sector',a_dept:'dept',a_dRegFaculty:'dRegFaculty',a_dRegUniv:'dRegUniv',
         a_dFormation:'dFormation',a_titleEn:'titleEn',a_pubTitle:'pubTitle',a_pubJournal:'pubJournal',a_pubDate:'pubDate',
         a_pubVol:'pubVol',a_pubPages:'pubPages',a_pubIssn:'pubIssn',a_pubDoi:'pubDoi',a_pubPublisher:'pubPublisher',a_pubIf:'pubIf'};
-      box6.innerHTML='<div style="position:fixed;inset:0;background:rgba(10,6,25,.62);z-index:130;overflow:auto;padding:14px 10px">'+
-        '<div style="max-width:640px;margin:0 auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:16px">'+
-        '<h3 style="font-size:14px;font-weight:800;margin:0 0 10px">نموذج الموافقة على تشكيل لجنة الحكم</h3>'+
+      box6.innerHTML='<div class="sheetwrap">'+
+        '<div class="sheet">'+
+        '<div class="sheet-h"><h3>نموذج الموافقة على تشكيل لجنة الحكم</h3></div>'+
         flds.map(function(f,i){
           var half=(i%2===0);
           var LTR={a_titleEn:1,a_pubTitle:1,a_pubJournal:1,a_pubVol:1,a_pubPages:1,a_pubIssn:1,a_pubDoi:1,a_pubPublisher:1,a_pubIf:1};
@@ -4595,8 +4607,8 @@ function wireThesis(host,th){
     if(t.id==='examgo'){
       var thE=T(), eE=examMeta(thE);
       var box5=$('#thmodal');
-      box5.innerHTML='<div style="position:fixed;inset:0;background:rgba(10,6,25,.62);z-index:130;overflow:auto;padding:14px 10px">'+
-        '<div style="max-width:640px;margin:0 auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:16px">'+
+      box5.innerHTML='<div class="sheetwrap">'+
+        '<div class="sheet">'+
         '<h3 style="font-size:14px;font-weight:800;margin:0 0 10px">نموذج التحكيم</h3>'+
         '<div class="frow"><div class="fld"><label>تاريخ المناقشة</label><input class="inp" id="ex_date" value="'+esc(eE.date||'')+'" placeholder="٢٠٢٦/٥/١٢"></div>'+
         '<div class="fld"><label>مكان المناقشة</label><input class="inp" id="ex_place" value="'+esc(eE.place||'')+'" placeholder="قاعة المناقشات — الدور الثالث"></div></div>'+
@@ -4662,9 +4674,9 @@ function wireThesis(host,th){
     }
     if(t.id==='fmtgo'){
       var box4=$('#thmodal'); if(!box4) return;
-      box4.innerHTML='<div style="position:fixed;inset:0;background:rgba(10,6,25,.62);z-index:130;overflow:auto;padding:14px">'+
-        '<div style="max-width:640px;margin:0 auto;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;padding:16px">'+
-        '<h3 style="font-size:14px;font-weight:800;margin:0 0 10px">تنسيق الرسالة العلمية</h3>'+
+      box4.innerHTML='<div class="sheetwrap">'+
+        '<div class="sheet">'+
+        '<div class="sheet-h"><h3>تنسيق الرسالة العلمية</h3></div>'+
         fmtEditorHTML('fm_',T())+
         formLogoRowHTML(T())+
         '<div class="actions" style="margin-top:12px"><button class="btn" id="fmtclose">تم</button><button class="btn ghost" id="fmtpreview">معاينة صفحة</button></div>'+
@@ -4721,8 +4733,8 @@ function wireThesis(host,th){
     }
     if(t.id==='covprev'){
       var box3=$('#thmodal');
-      box3.innerHTML='<div style="position:fixed;inset:0;background:rgba(10,6,25,.62);z-index:130;overflow:auto;padding:14px 10px">'+
-        '<div style="max-width:720px;margin:0 auto;padding-bottom:26px">'+
+      box3.innerHTML='<div class="sheetwrap">'+
+        '<div class="sheet wide">'+
         '<div id="covholder">'+previewScaledHTML(coverHTML(T()))+'</div>'+
         '<div class="actions" style="margin-top:12px;justify-content:center"><button class="btn" id="covclose">اقفل</button><button class="btn ghost" id="covpdf">نزّل الرسالة PDF</button></div>'+
         '<div class="small" style="text-align:center;margin-top:6px">دي معاينة الغلاف اللي هيتصدّر. تقدر تغيّر بيانات الغلاف من «تعديل» في بيانات الرسالة.</div></div></div>';
