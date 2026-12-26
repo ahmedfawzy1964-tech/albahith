@@ -1511,7 +1511,7 @@ async function pdfText(file){
 }
 
 /* ---------------- OCR للـPDF السكانر (داخل التطبيق فقط) ---------------- */
-var APP_VER='4.3';
+var APP_VER='4.4';
 function appVersion(){
   try{ var b=androidBridge(); if(b&&b.appVersion) return String(b.appVersion()||APP_VER); }catch(e){}
   return APP_VER;
@@ -5011,8 +5011,12 @@ function viewSettings(host){
    '• المفتاح المجاني له حد استخدام يومي، ولو خلص بتستنى أو بتحط مفتاح تاني.<br>'+
    '• التحقق من المراجع بيدور في Crossref وOpenAlex وDOAJ. الكتب والمجلات المصرية مش كلها مفهرسة، فالمرجع اللي مش موجود بيتعلّم «محتاج تأكيد» ومش معناه إنه مزيف.<br>'+
    '• الباحث الذكي ما بيضمنش «صفر مرجع مختلق»: التوليد ممكن يغلط، والتحقق بيلقط اللي مش موجود في التلاتة بس. راجع مراجعك بنفسك قبل التسليم.</div></div>'+
-   '<div class="panel"><h3 style="font-size:13.5px;font-weight:800;margin-bottom:8px">الإصدار</h3>'+
-   '<div class="small">نسخة التطبيق: <b>'+esc(appVersion())+'</b>'+(isApp()?' · تطبيق أندرويد':' · متصفح')+'</div></div>';
+   '<div class="panel"><h3 style="font-size:13.5px;font-weight:800;margin-bottom:10px">عن البرنامج</h3>'+
+   '<div style="font-size:13.5px;font-weight:800;line-height:1.9">البرنامج من إعداد وتصميم أحمد فوزي أحمد إبراهيم</div>'+
+   '<div class="small" style="margin-top:8px;line-height:2">'+
+     'نسخة البرنامج (versionName): <b class="mono">'+esc(appVersion())+'</b>'+(isApp()?' · تطبيق أندرويد':' · نسخة متصفح')+'<br>'+
+     'الباحث الذكي · منصة البحث العلمي العربية'+
+   '</div></div>';
   $('#savek').addEventListener('click',function(){
     var v=$('#k').value.trim();
     S.settings.key=v; S.settings.model=$('#mdl').value||'';
